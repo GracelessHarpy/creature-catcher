@@ -53,10 +53,7 @@ end
 local function sortedCreatures(profile: Profile): { string }
 	local list = table.clone(profile.Creatures)
 	table.sort(list, function(a, b)
-		local da, db = Creatures.ById[a], Creatures.ById[b]
-		local ia = if da then da.Income else 0
-		local ib = if db then db.Income else 0
-		return ia > ib
+		return Creatures.Income(a) > Creatures.Income(b)
 	end)
 	return list
 end
@@ -105,10 +102,7 @@ function GameService.IncomePerSecond(player: Player): number
 	end
 	local total = 0
 	for _, id in baseCreatures(player, profile) do
-		local def = Creatures.ById[id]
-		if def then
-			total += def.Income
-		end
+		total += Creatures.Income(id)
 	end
 	return total * incomeMultiplier(player, profile)
 end
@@ -126,11 +120,10 @@ end
 
 local function catchChance(player: Player, profile: Profile, baitId: string, creatureId: string): number
 	local bait = Baits.ById[baitId]
-	local def = Creatures.ById[creatureId]
-	if not bait or not def then
+	if not bait or not Creatures.Get(creatureId) then
 		return 0
 	end
-	local chance = bait.Power / def.Difficulty * luck(player, profile)
+	local chance = bait.Power / Creatures.Difficulty(creatureId) * luck(player, profile)
 	return math.clamp(chance, GameConfig.MinCatchChance, GameConfig.MaxCatchChance)
 end
 
@@ -280,16 +273,20 @@ local function catch(player: Player, profile: Profile, uid: any, baitId: any): (
 			return
 		end
 		local success = rng:NextNumber() < chance
-		local def = Creatures.ById[wild.CreatureId]
+		local def = Creatures.Get(wild.CreatureId) :: Creatures.Creature
+		local variant = Creatures.VariantOf(wild.CreatureId)
 		if success and DataService.Get(player) == profile then
 			table.insert(profile.Creatures, wild.CreatureId)
 			profile.TotalCaught += 1
-			local isNew = not profile.Discovered[wild.CreatureId]
-			profile.Discovered[wild.CreatureId] = true
+			local isNew = not profile.Discovered[def.Id]
+			profile.Discovered[def.Id] = true
 			WildService.Remove(uid)
 			CatchResultEvent:FireClient(player, true, wild.CreatureId, chance, isNew)
+			local shownName = Creatures.DisplayName(wild.CreatureId)
 			if Rarities[def.Rarity].Order >= 5 then
-				NotifyEvent:FireAllClients(`{player.DisplayName} caught a {def.Rarity} {def.Name}!`, "rare")
+				NotifyEvent:FireAllClients(`{player.DisplayName} caught a {def.Rarity} {shownName}!`, "rare")
+			elseif variant.Order >= 2 then
+				NotifyEvent:FireAllClients(`{player.DisplayName} caught a {shownName}!`, "rare")
 			end
 			refreshBase(player)
 		else
@@ -368,8 +365,7 @@ local function sellStorage(player: Player, profile: Profile): (boolean, string?)
 		if i <= slots then
 			table.insert(keep, id)
 		else
-			local def = Creatures.ById[id]
-			earned += (if def then def.Income else 0) * GameConfig.SellMultiplier
+			earned += Creatures.Income(id) * GameConfig.SellMultiplier
 		end
 	end
 	earned *= incomeMultiplier(player, profile)

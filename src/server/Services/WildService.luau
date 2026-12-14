@@ -10,6 +10,7 @@ local Shared = game:GetService("ReplicatedStorage"):WaitForChild("Shared")
 local GameConfig = require(Shared.Config.GameConfig)
 local Creatures = require(Shared.Config.Creatures)
 local Rarities = require(Shared.Config.Rarities)
+local Variants = require(Shared.Config.Variants)
 local Zones = require(Shared.Config.Zones)
 local CreatureModel = require(Shared.CreatureModel)
 local Remotes = require(Shared.Remotes)
@@ -113,25 +114,36 @@ local function spawnOne(zoneId: string)
 	if not ground or not def then
 		return
 	end
-	local model = CreatureModel.Build(def.Id)
+	local variant = Variants.Normal
+	local roll = rng:NextNumber()
+	for _, candidate in Variants.List do
+		if roll < candidate.SpawnChance then
+			variant = candidate
+			break
+		end
+		roll -= candidate.SpawnChance
+	end
+	local key = Creatures.MakeKey(def.Id, variant.Id)
+	local model = CreatureModel.Build(key)
 	local body = model.PrimaryPart :: BasePart
 	model:PivotTo(CFrame.new(randomPointIn(ground, body.Size.Y / 2)))
 
 	local uid = HttpService:GenerateGUID(false)
 	model:SetAttribute("Uid", uid)
-	model:SetAttribute("CreatureId", def.Id)
+	model:SetAttribute("CreatureId", key)
 	model:SetAttribute("Zone", zoneId)
 	CollectionService:AddTag(model, TAG)
 	model.Parent = folder
 
-	local wild: Wild = { Uid = uid, CreatureId = def.Id, Zone = zoneId, Model = model, Busy = false }
+	local wild: Wild = { Uid = uid, CreatureId = key, Zone = zoneId, Model = model, Busy = false }
 	wilds[uid] = wild
 	countByZone[zoneId] = (countByZone[zoneId] or 0) + 1
 	wander(wild, ground)
 
-	if Rarities[def.Rarity].Order >= 6 then
+	if Rarities[def.Rarity].Order >= 6 or variant.Order >= 2 then
 		local zone = Zones.ById[zoneId]
-		Remotes.Event("Notify"):FireAllClients(`A {def.Rarity} {def.Name} appeared in {zone.Name}!`, "rare")
+		local what = if Rarities[def.Rarity].Order >= 6 then `{def.Rarity} {model.Name}` else model.Name
+		Remotes.Event("Notify"):FireAllClients(`A {what} appeared in {zone.Name}!`, "rare")
 	end
 end
 

@@ -87,8 +87,48 @@ for _, creature in List do
 	table.insert(byZone[creature.Zone], creature)
 end
 
-return {
+-- A "key" is how an owned or wild creature is stored: "Puffbun" or "Puffbun:Golden".
+local Variants = require(script.Parent.Variants)
+
+local Creatures = {
 	List = List,
 	ById = byId,
 	ByZone = byZone,
 }
+
+function Creatures.MakeKey(id: string, variantId: string?): string
+	if variantId and variantId ~= "Normal" then
+		return id .. ":" .. variantId
+	end
+	return id
+end
+
+function Creatures.Get(key: string): Creature?
+	local id = string.split(key, ":")[1]
+	return byId[id]
+end
+
+function Creatures.VariantOf(key: string): Variants.Variant
+	local variantId = string.split(key, ":")[2]
+	return (variantId and Variants.ById[variantId]) or Variants.Normal
+end
+
+function Creatures.Income(key: string): number
+	local def = Creatures.Get(key)
+	return if def then def.Income * Creatures.VariantOf(key).IncomeMult else 0
+end
+
+function Creatures.Difficulty(key: string): number
+	local def = Creatures.Get(key)
+	return if def then def.Difficulty * Creatures.VariantOf(key).DifficultyMult else math.huge
+end
+
+-- "Golden Puffbun" or just "Puffbun".
+function Creatures.DisplayName(key: string): string
+	local def = Creatures.Get(key)
+	local variant = Creatures.VariantOf(key)
+	local name = if def then def.Name else key
+	return if variant.Order > 0 then variant.Name .. " " .. name else name
+end
+
+return Creatures

@@ -197,16 +197,17 @@ end
 
 -- Big center popup for a catch.
 function UI.CatchPopup(success: boolean, creatureId: string, chance: number, isNew: boolean)
-	local def = Creatures.ById[creatureId]
+	local def = Creatures.Get(creatureId)
 	if not def then
 		return
 	end
 	local rarity = Rarities[def.Rarity]
+	local name = Creatures.DisplayName(creatureId)
 	local text
 	if success then
-		text = (if isNew then "NEW! " else "") .. `Caught {def.Name}!`
+		text = (if isNew then "NEW! " else "") .. `Caught {name}!`
 	else
-		text = `{def.Name} escaped! ({math.floor(chance * 100)}% chance)`
+		text = `{name} escaped! ({math.floor(chance * 100)}% chance)`
 	end
 	local l = label(gui, text, UDim2.fromScale(0.6, 0.08), UDim2.fromScale(0.2, 0.3), if success then rarity.Color else COLORS.Bad)
 	l.TextStrokeTransparency = 0
@@ -276,10 +277,10 @@ local function buildHud()
 	carryLabel.TextStrokeTransparency = 0
 	carryLabel.Visible = false
 	table.insert(refreshers, function()
-		local def = state.Carrying and Creatures.ById[state.Carrying]
-		carryLabel.Visible = def ~= nil
-		if def then
-			carryLabel.Text = `Carrying {def.Name}! Run to your base pad!`
+		local carried: string? = state.Carrying
+		carryLabel.Visible = carried ~= nil
+		if carried then
+			carryLabel.Text = `Carrying {Creatures.DisplayName(carried)}! Run to your base pad!`
 		end
 	end)
 

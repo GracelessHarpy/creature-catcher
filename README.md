@@ -48,6 +48,7 @@ Built with [Rojo](https://rojo.space). To rebuild the place file: `rojo build de
 ## Features
 
 - Catch wild creatures with bait across 4 zones (28 creatures, 6 rarities)
+- **Variants:** any creature can spawn as Shiny (1 in 25, 2x income), Golden (1 in 150, 5x) or Rainbow (1 in 750, 15x). Tune in `src/shared/Config/Variants.luau`
 - Base that earns cash every second, with upgrades, zone unlocks and rebirths
 - **Raids:** hold "Steal" on a creature in another player's base, then run it to your own pad.
   The owner can tag you to stop it. Bases get a shield after a theft, and the Lock button gives a short shield.

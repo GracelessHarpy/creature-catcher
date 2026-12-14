@@ -133,7 +133,11 @@ hoverLabel.Parent = hoverGui
 
 local function chanceText(model: Model): string
 	local state = UI.State()
-	local def = Creatures.ById[model:GetAttribute("CreatureId") :: string]
+	local key = model:GetAttribute("CreatureId")
+	if type(key) ~= "string" then
+		return ""
+	end
+	local def = Creatures.Get(key)
 	local bait = Baits.ById[UI.SelectedBait()]
 	if not state or not def or not bait then
 		return ""
@@ -141,7 +145,7 @@ local function chanceText(model: Model): string
 	if not state.Zones[def.Zone] then
 		return "Zone locked"
 	end
-	local chance = math.clamp(bait.Power / def.Difficulty * state.Luck, GameConfig.MinCatchChance, GameConfig.MaxCatchChance)
+	local chance = math.clamp(bait.Power / Creatures.Difficulty(key) * state.Luck, GameConfig.MinCatchChance, GameConfig.MaxCatchChance)
 	return `{math.floor(chance * 100)}% catch`
 end
 

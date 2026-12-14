@@ -135,11 +135,51 @@ for _, creature in List do
 	table.insert(byZone[creature.Zone], creature)
 end
 
-return {
+-- A "key" is how an owned or wild creature is stored: "Puffbun" or "Puffbun:Golden".
+local Variants = require(script.Parent.Variants)
+
+local Creatures = {
 	List = List,
 	ById = byId,
 	ByZone = byZone,
 }
+
+function Creatures.MakeKey(id: string, variantId: string?): string
+	if variantId and variantId ~= "Normal" then
+		return id .. ":" .. variantId
+	end
+	return id
+end
+
+function Creatures.Get(key: string): Creature?
+	local id = string.split(key, ":")[1]
+	return byId[id]
+end
+
+function Creatures.VariantOf(key: string): Variants.Variant
+	local variantId = string.split(key, ":")[2]
+	return (variantId and Variants.ById[variantId]) or Variants.Normal
+end
+
+function Creatures.Income(key: string): number
+	local def = Creatures.Get(key)
+	return if def then def.Income * Creatures.VariantOf(key).IncomeMult else 0
+end
+
+function Creatures.Difficulty(key: string): number
+	local def = Creatures.Get(key)
+	return if def then def.Difficulty * Creatures.VariantOf(key).DifficultyMult else math.huge
+end
+
+-- "Golden Puffbun" or just "Puffbun".
+function Creatures.DisplayName(key: string): string
+	local def = Creatures.Get(key)
+	local variant = Creatures.VariantOf(key)
+	local name = if def then def.Name else key
+	return if variant.Order > 0 then variant.Name .. " " .. name else name
+end
+
+return Creatures
 ]]></string>
           </Properties>
         </Item>
@@ -273,6 +313,76 @@ return Rarities
         </Item>
         <Item class="ModuleScript" referent="8">
           <Properties>
+            <string name="Name">Variants</string>
+            <string name="Source"><![CDATA[--!strict
+-- Special versions of any creature. A wild creature rolls for a variant when it spawns.
+-- SpawnChance is checked rarest first; whatever is left over is Normal.
+
+export type Variant = {
+	Id: string,
+	Name: string,
+	Order: number,
+	SpawnChance: number,
+	IncomeMult: number,
+	DifficultyMult: number,
+	Color: Color3,
+}
+
+local Normal: Variant = {
+	Id = "Normal",
+	Name = "",
+	Order = 0,
+	SpawnChance = 0,
+	IncomeMult = 1,
+	DifficultyMult = 1,
+	Color = Color3.new(1, 1, 1),
+}
+
+local List: { Variant } = {
+	{
+		Id = "Rainbow",
+		Name = "Rainbow",
+		Order = 3,
+		SpawnChance = 1 / 750,
+		IncomeMult = 15,
+		DifficultyMult = 4,
+		Color = Color3.fromRGB(255, 90, 220),
+	},
+	{
+		Id = "Golden",
+		Name = "Golden",
+		Order = 2,
+		SpawnChance = 1 / 150,
+		IncomeMult = 5,
+		DifficultyMult = 2.5,
+		Color = Color3.fromRGB(255, 200, 40),
+	},
+	{
+		Id = "Shiny",
+		Name = "Shiny",
+		Order = 1,
+		SpawnChance = 1 / 25,
+		IncomeMult = 2,
+		DifficultyMult = 1.5,
+		Color = Color3.fromRGB(190, 240, 255),
+	},
+}
+
+local byId: { [string]: Variant } = { Normal = Normal }
+for _, variant in List do
+	byId[variant.Id] = variant
+end
+
+return {
+	Normal = Normal,
+	List = List, -- rarest first
+	ById = byId,
+}
+]]></string>
+          </Properties>
+        </Item>
+        <Item class="ModuleScript" referent="9">
+          <Properties>
             <string name="Name">Zones</string>
             <string name="Source"><![CDATA[--!strict
 export type Zone = {
@@ -303,7 +413,7 @@ return {
           </Properties>
         </Item>
       </Item>
-      <Item class="ModuleScript" referent="9">
+      <Item class="ModuleScript" referent="10">
         <Properties>
           <string name="Name">CreatureModel</string>
           <string name="Source"><![CDATA[--!strict
@@ -343,13 +453,38 @@ local function eye(parent: BasePart, offset: Vector3, size: number)
 	end
 end
 
-function CreatureModel.Build(creatureId: string, showLabel: boolean?): Model
-	local def = Creatures.ById[creatureId]
-	assert(def, "Unknown creature " .. tostring(creatureId))
+local RAINBOW = ColorSequence.new({
+	ColorSequenceKeypoint.new(0, Color3.fromRGB(255, 60, 60)),
+	ColorSequenceKeypoint.new(0.25, Color3.fromRGB(255, 220, 60)),
+	ColorSequenceKeypoint.new(0.5, Color3.fromRGB(60, 230, 110)),
+	ColorSequenceKeypoint.new(0.75, Color3.fromRGB(60, 150, 255)),
+	ColorSequenceKeypoint.new(1, Color3.fromRGB(220, 80, 255)),
+})
+
+local function sparkle(body: BasePart, color: ColorSequence, rate: number)
+	local emitter = Instance.new("ParticleEmitter")
+	emitter.Name = "VariantSparkle"
+	emitter.Texture = "rbxasset://textures/particles/sparkles_main.dds"
+	emitter.Color = color
+	emitter.LightEmission = 0.8
+	emitter.Size = NumberSequence.new({ NumberSequenceKeypoint.new(0, 0.6), NumberSequenceKeypoint.new(1, 0) })
+	emitter.Lifetime = NumberRange.new(0.6, 1.2)
+	emitter.Speed = NumberRange.new(2, 4)
+	emitter.SpreadAngle = Vector2.new(180, 180)
+	emitter.Rate = rate
+	emitter.Parent = body
+end
+
+-- key is a creature id, optionally with a variant: "Puffbun" or "Puffbun:Golden".
+function CreatureModel.Build(key: string, showLabel: boolean?): Model
+	local found = Creatures.Get(key)
+	assert(found, "Unknown creature " .. tostring(key))
+	local def = found :: Creatures.Creature
 	local rarity = Rarities[def.Rarity]
+	local variant = Creatures.VariantOf(key)
 
 	local model = Instance.new("Model")
-	model.Name = def.Name
+	model.Name = Creatures.DisplayName(key)
 
 	local body = Instance.new("Part")
 	body.Name = "Body"
@@ -367,6 +502,28 @@ function CreatureModel.Build(creatureId: string, showLabel: boolean?): Model
 	local eyeSize = def.Size * 0.28
 	eye(body, Vector3.new(-def.Size * 0.2, def.Size * 0.15, -def.Size * 0.42), eyeSize)
 	eye(body, Vector3.new(def.Size * 0.2, def.Size * 0.15, -def.Size * 0.42), eyeSize)
+
+	if variant.Id == "Shiny" then
+		body.Reflectance = 0.35
+		sparkle(body, ColorSequence.new(variant.Color), 8)
+	elseif variant.Id == "Golden" then
+		body.Color = variant.Color
+		body.Material = Enum.Material.Metal
+		body.Reflectance = 0.3
+		sparkle(body, ColorSequence.new(variant.Color), 12)
+	elseif variant.Id == "Rainbow" then
+		body.Color = variant.Color
+		body.Material = Enum.Material.Neon
+		sparkle(body, RAINBOW, 25)
+	end
+	if variant.Order > 0 then
+		local glow = Instance.new("PointLight")
+		glow.Name = "VariantGlow"
+		glow.Color = variant.Color
+		glow.Range = 8 + variant.Order * 3
+		glow.Brightness = 1.5
+		glow.Parent = body
+	end
 
 	if rarity.Order >= 4 then
 		local light = Instance.new("PointLight")
@@ -392,7 +549,16 @@ function CreatureModel.Build(creatureId: string, showLabel: boolean?): Model
 		nameLabel.TextScaled = true
 		nameLabel.TextColor3 = Color3.new(1, 1, 1)
 		nameLabel.TextStrokeTransparency = 0.3
-		nameLabel.Text = def.Name
+		nameLabel.Text = model.Name
+		if variant.Order > 0 then
+			nameLabel.TextColor3 = variant.Color
+		end
+		if variant.Id == "Rainbow" then
+			nameLabel.TextColor3 = Color3.new(1, 1, 1)
+			local gradient = Instance.new("UIGradient")
+			gradient.Color = RAINBOW
+			gradient.Parent = nameLabel
+		end
 		nameLabel.Parent = gui
 
 		local rarityLabel = nameLabel:Clone()
@@ -410,7 +576,7 @@ return CreatureModel
 ]]></string>
         </Properties>
       </Item>
-      <Item class="ModuleScript" referent="10">
+      <Item class="ModuleScript" referent="11">
         <Properties>
           <string name="Name">Format</string>
           <string name="Source"><![CDATA[--!strict
@@ -440,7 +606,7 @@ return Format
 ]]></string>
         </Properties>
       </Item>
-      <Item class="ModuleScript" referent="11">
+      <Item class="ModuleScript" referent="12">
         <Properties>
           <string name="Name">Remotes</string>
           <string name="Source"><![CDATA[--!strict
@@ -494,11 +660,11 @@ return Remotes
       </Item>
     </Item>
   </Item>
-  <Item class="ServerScriptService" referent="12">
+  <Item class="ServerScriptService" referent="13">
     <Properties>
       <string name="Name">ServerScriptService</string>
     </Properties>
-    <Item class="Script" referent="13">
+    <Item class="Script" referent="14">
       <Properties>
         <string name="Name">Server</string>
         <token name="RunContext">0</token>
@@ -521,11 +687,11 @@ GameService.Start()
 print("[CreatureCatcher] Server started")
 ]]></string>
       </Properties>
-      <Item class="Folder" referent="14">
+      <Item class="Folder" referent="15">
         <Properties>
           <string name="Name">Services</string>
         </Properties>
-        <Item class="ModuleScript" referent="15">
+        <Item class="ModuleScript" referent="16">
           <Properties>
             <string name="Name">DataService</string>
             <string name="Source"><![CDATA[--!strict
@@ -727,7 +893,7 @@ return DataService
 ]]></string>
           </Properties>
         </Item>
-        <Item class="ModuleScript" referent="16">
+        <Item class="ModuleScript" referent="17">
           <Properties>
             <string name="Name">GameService</string>
             <string name="Source"><![CDATA[--!strict
@@ -785,10 +951,7 @@ end
 local function sortedCreatures(profile: Profile): { string }
 	local list = table.clone(profile.Creatures)
 	table.sort(list, function(a, b)
-		local da, db = Creatures.ById[a], Creatures.ById[b]
-		local ia = if da then da.Income else 0
-		local ib = if db then db.Income else 0
-		return ia > ib
+		return Creatures.Income(a) > Creatures.Income(b)
 	end)
 	return list
 end
@@ -837,10 +1000,7 @@ function GameService.IncomePerSecond(player: Player): number
 	end
 	local total = 0
 	for _, id in baseCreatures(player, profile) do
-		local def = Creatures.ById[id]
-		if def then
-			total += def.Income
-		end
+		total += Creatures.Income(id)
 	end
 	return total * incomeMultiplier(player, profile)
 end
@@ -858,11 +1018,10 @@ end
 
 local function catchChance(player: Player, profile: Profile, baitId: string, creatureId: string): number
 	local bait = Baits.ById[baitId]
-	local def = Creatures.ById[creatureId]
-	if not bait or not def then
+	if not bait or not Creatures.Get(creatureId) then
 		return 0
 	end
-	local chance = bait.Power / def.Difficulty * luck(player, profile)
+	local chance = bait.Power / Creatures.Difficulty(creatureId) * luck(player, profile)
 	return math.clamp(chance, GameConfig.MinCatchChance, GameConfig.MaxCatchChance)
 end
 
@@ -1012,16 +1171,20 @@ local function catch(player: Player, profile: Profile, uid: any, baitId: any): (
 			return
 		end
 		local success = rng:NextNumber() < chance
-		local def = Creatures.ById[wild.CreatureId]
+		local def = Creatures.Get(wild.CreatureId) :: Creatures.Creature
+		local variant = Creatures.VariantOf(wild.CreatureId)
 		if success and DataService.Get(player) == profile then
 			table.insert(profile.Creatures, wild.CreatureId)
 			profile.TotalCaught += 1
-			local isNew = not profile.Discovered[wild.CreatureId]
-			profile.Discovered[wild.CreatureId] = true
+			local isNew = not profile.Discovered[def.Id]
+			profile.Discovered[def.Id] = true
 			WildService.Remove(uid)
 			CatchResultEvent:FireClient(player, true, wild.CreatureId, chance, isNew)
+			local shownName = Creatures.DisplayName(wild.CreatureId)
 			if Rarities[def.Rarity].Order >= 5 then
-				NotifyEvent:FireAllClients(`{player.DisplayName} caught a {def.Rarity} {def.Name}!`, "rare")
+				NotifyEvent:FireAllClients(`{player.DisplayName} caught a {def.Rarity} {shownName}!`, "rare")
+			elseif variant.Order >= 2 then
+				NotifyEvent:FireAllClients(`{player.DisplayName} caught a {shownName}!`, "rare")
 			end
 			refreshBase(player)
 		else
@@ -1100,8 +1263,7 @@ local function sellStorage(player: Player, profile: Profile): (boolean, string?)
 		if i <= slots then
 			table.insert(keep, id)
 		else
-			local def = Creatures.ById[id]
-			earned += (if def then def.Income else 0) * GameConfig.SellMultiplier
+			earned += Creatures.Income(id) * GameConfig.SellMultiplier
 		end
 	end
 	earned *= incomeMultiplier(player, profile)
@@ -1381,7 +1543,7 @@ return GameService
 ]]></string>
           </Properties>
         </Item>
-        <Item class="ModuleScript" referent="17">
+        <Item class="ModuleScript" referent="18">
           <Properties>
             <string name="Name">MonetizationService</string>
             <string name="Source"><![CDATA[--!strict
@@ -1502,7 +1664,7 @@ return MonetizationService
 ]]></string>
           </Properties>
         </Item>
-        <Item class="ModuleScript" referent="18">
+        <Item class="ModuleScript" referent="19">
           <Properties>
             <string name="Name">PlotService</string>
             <string name="Source"><![CDATA[--!strict
@@ -1743,7 +1905,7 @@ return PlotService
 ]]></string>
           </Properties>
         </Item>
-        <Item class="ModuleScript" referent="19">
+        <Item class="ModuleScript" referent="20">
           <Properties>
             <string name="Name">RaidService</string>
             <string name="Source"><![CDATA[--!strict
@@ -1878,10 +2040,10 @@ function RaidService.TrySteal(thief: Player, victim: Player, creatureId: string)
 	end
 	local thiefProfile = DataService.Get(thief)
 	local victimProfile = DataService.Get(victim)
-	local def = Creatures.ById[creatureId]
-	if not thiefProfile or not victimProfile or not def or not isAlive(thief) then
+	if not thiefProfile or not victimProfile or not Creatures.Get(creatureId) or not isAlive(thief) then
 		return
 	end
+	local name = Creatures.DisplayName(creatureId)
 	if carrying[thief] then
 		deps.Notify(thief, "You're already carrying a creature! Get it home first.", "bad")
 		return
@@ -1919,8 +2081,8 @@ function RaidService.TrySteal(thief: Player, victim: Player, creatureId: string)
 		Started = os.clock(),
 		Visual = attachVisual(thief, creatureId),
 	}
-	deps.Notify(thief, `You grabbed {def.Name}! Run to your base pad before {victim.DisplayName} tags you!`, "rare")
-	deps.Notify(victim, `{thief.DisplayName} is stealing your {def.Name}! Tag them to stop it!`, "bad")
+	deps.Notify(thief, `You grabbed {name}! Run to your base pad before {victim.DisplayName} tags you!`, "rare")
+	deps.Notify(victim, `{thief.DisplayName} is stealing your {name}! Tag them to stop it!`, "bad")
 	deps.PushState(thief)
 end
 
@@ -1933,9 +2095,9 @@ function RaidService.OnHomePad(thief: Player)
 	local victim = carry.Victim
 	local thiefProfile = DataService.Get(thief)
 	local victimProfile = DataService.Get(victim)
-	local def = Creatures.ById[carry.CreatureId]
+	local def = Creatures.Get(carry.CreatureId)
 	local index = victimProfile and table.find(victimProfile.Creatures, carry.CreatureId)
-	if not thiefProfile or not victimProfile or not index then
+	if not thiefProfile or not victimProfile or not index or not def then
 		fail(thief, "The creature slipped away.", nil)
 		return
 	end
@@ -1943,16 +2105,18 @@ function RaidService.OnHomePad(thief: Player)
 	endCarry(thief)
 	table.remove(victimProfile.Creatures, index)
 	table.insert(thiefProfile.Creatures, carry.CreatureId)
-	thiefProfile.Discovered[carry.CreatureId] = true
+	thiefProfile.Discovered[def.Id] = true
+	local name = Creatures.DisplayName(carry.CreatureId)
+	local variant = Creatures.VariantOf(carry.CreatureId)
 	thiefProfile.Steals += 1
 	addShield(victim, Raid.ShieldAfterTheft)
 
 	deps.RefreshBase(thief)
 	deps.RefreshBase(victim)
-	deps.Notify(thief, `You stole {def.Name}!`, "good")
-	deps.Notify(victim, `{thief.DisplayName} stole your {def.Name}. Your base is shielded for a while.`, "bad")
-	if Rarities[def.Rarity].Order >= 5 then
-		deps.NotifyAll(`{thief.DisplayName} stole a {def.Rarity} {def.Name} from {victim.DisplayName}!`, "rare")
+	deps.Notify(thief, `You stole {name}!`, "good")
+	deps.Notify(victim, `{thief.DisplayName} stole your {name}. Your base is shielded for a while.`, "bad")
+	if Rarities[def.Rarity].Order >= 5 or variant.Order >= 2 then
+		deps.NotifyAll(`{thief.DisplayName} stole a {def.Rarity} {name} from {victim.DisplayName}!`, "rare")
 	end
 	deps.PushState(thief)
 	deps.PushState(victim)
@@ -2025,7 +2189,7 @@ return RaidService
 ]]></string>
           </Properties>
         </Item>
-        <Item class="ModuleScript" referent="20">
+        <Item class="ModuleScript" referent="21">
           <Properties>
             <string name="Name">WildService</string>
             <string name="Source"><![CDATA[--!strict
@@ -2040,6 +2204,7 @@ local Shared = game:GetService("ReplicatedStorage"):WaitForChild("Shared")
 local GameConfig = require(Shared.Config.GameConfig)
 local Creatures = require(Shared.Config.Creatures)
 local Rarities = require(Shared.Config.Rarities)
+local Variants = require(Shared.Config.Variants)
 local Zones = require(Shared.Config.Zones)
 local CreatureModel = require(Shared.CreatureModel)
 local Remotes = require(Shared.Remotes)
@@ -2143,25 +2308,36 @@ local function spawnOne(zoneId: string)
 	if not ground or not def then
 		return
 	end
-	local model = CreatureModel.Build(def.Id)
+	local variant = Variants.Normal
+	local roll = rng:NextNumber()
+	for _, candidate in Variants.List do
+		if roll < candidate.SpawnChance then
+			variant = candidate
+			break
+		end
+		roll -= candidate.SpawnChance
+	end
+	local key = Creatures.MakeKey(def.Id, variant.Id)
+	local model = CreatureModel.Build(key)
 	local body = model.PrimaryPart :: BasePart
 	model:PivotTo(CFrame.new(randomPointIn(ground, body.Size.Y / 2)))
 
 	local uid = HttpService:GenerateGUID(false)
 	model:SetAttribute("Uid", uid)
-	model:SetAttribute("CreatureId", def.Id)
+	model:SetAttribute("CreatureId", key)
 	model:SetAttribute("Zone", zoneId)
 	CollectionService:AddTag(model, TAG)
 	model.Parent = folder
 
-	local wild: Wild = { Uid = uid, CreatureId = def.Id, Zone = zoneId, Model = model, Busy = false }
+	local wild: Wild = { Uid = uid, CreatureId = key, Zone = zoneId, Model = model, Busy = false }
 	wilds[uid] = wild
 	countByZone[zoneId] = (countByZone[zoneId] or 0) + 1
 	wander(wild, ground)
 
-	if Rarities[def.Rarity].Order >= 6 then
+	if Rarities[def.Rarity].Order >= 6 or variant.Order >= 2 then
 		local zone = Zones.ById[zoneId]
-		Remotes.Event("Notify"):FireAllClients(`A {def.Rarity} {def.Name} appeared in {zone.Name}!`, "rare")
+		local what = if Rarities[def.Rarity].Order >= 6 then `{def.Rarity} {model.Name}` else model.Name
+		Remotes.Event("Notify"):FireAllClients(`A {what} appeared in {zone.Name}!`, "rare")
 	end
 end
 
@@ -2223,7 +2399,7 @@ return WildService
 ]]></string>
           </Properties>
         </Item>
-        <Item class="ModuleScript" referent="21">
+        <Item class="ModuleScript" referent="22">
           <Properties>
             <string name="Name">WorldBuilder</string>
             <string name="Source"><![CDATA[--!strict
@@ -2390,15 +2566,15 @@ return WorldBuilder
       </Item>
     </Item>
   </Item>
-  <Item class="StarterPlayer" referent="22">
+  <Item class="StarterPlayer" referent="23">
     <Properties>
       <string name="Name">StarterPlayer</string>
     </Properties>
-    <Item class="StarterPlayerScripts" referent="23">
+    <Item class="StarterPlayerScripts" referent="24">
       <Properties>
         <string name="Name">StarterPlayerScripts</string>
       </Properties>
-      <Item class="LocalScript" referent="24">
+      <Item class="LocalScript" referent="25">
         <Properties>
           <string name="Name">Client</string>
           <string name="Source"><![CDATA[--!strict
@@ -2536,7 +2712,11 @@ hoverLabel.Parent = hoverGui
 
 local function chanceText(model: Model): string
 	local state = UI.State()
-	local def = Creatures.ById[model:GetAttribute("CreatureId") :: string]
+	local key = model:GetAttribute("CreatureId")
+	if type(key) ~= "string" then
+		return ""
+	end
+	local def = Creatures.Get(key)
 	local bait = Baits.ById[UI.SelectedBait()]
 	if not state or not def or not bait then
 		return ""
@@ -2544,7 +2724,7 @@ local function chanceText(model: Model): string
 	if not state.Zones[def.Zone] then
 		return "Zone locked"
 	end
-	local chance = math.clamp(bait.Power / def.Difficulty * state.Luck, GameConfig.MinCatchChance, GameConfig.MaxCatchChance)
+	local chance = math.clamp(bait.Power / Creatures.Difficulty(key) * state.Luck, GameConfig.MinCatchChance, GameConfig.MaxCatchChance)
 	return `{math.floor(chance * 100)}% catch`
 end
 
@@ -2567,7 +2747,7 @@ UserInputService.InputChanged:Connect(function(input)
 end)
 ]]></string>
         </Properties>
-        <Item class="ModuleScript" referent="25">
+        <Item class="ModuleScript" referent="26">
           <Properties>
             <string name="Name">UI</string>
             <string name="Source"><![CDATA[--!strict
@@ -2769,16 +2949,17 @@ end
 
 -- Big center popup for a catch.
 function UI.CatchPopup(success: boolean, creatureId: string, chance: number, isNew: boolean)
-	local def = Creatures.ById[creatureId]
+	local def = Creatures.Get(creatureId)
 	if not def then
 		return
 	end
 	local rarity = Rarities[def.Rarity]
+	local name = Creatures.DisplayName(creatureId)
 	local text
 	if success then
-		text = (if isNew then "NEW! " else "") .. `Caught {def.Name}!`
+		text = (if isNew then "NEW! " else "") .. `Caught {name}!`
 	else
-		text = `{def.Name} escaped! ({math.floor(chance * 100)}% chance)`
+		text = `{name} escaped! ({math.floor(chance * 100)}% chance)`
 	end
 	local l = label(gui, text, UDim2.fromScale(0.6, 0.08), UDim2.fromScale(0.2, 0.3), if success then rarity.Color else COLORS.Bad)
 	l.TextStrokeTransparency = 0
@@ -2848,10 +3029,10 @@ local function buildHud()
 	carryLabel.TextStrokeTransparency = 0
 	carryLabel.Visible = false
 	table.insert(refreshers, function()
-		local def = state.Carrying and Creatures.ById[state.Carrying]
-		carryLabel.Visible = def ~= nil
-		if def then
-			carryLabel.Text = `Carrying {def.Name}! Run to your base pad!`
+		local carried: string? = state.Carrying
+		carryLabel.Visible = carried ~= nil
+		if carried then
+			carryLabel.Text = `Carrying {Creatures.DisplayName(carried)}! Run to your base pad!`
 		end
 	end)
 

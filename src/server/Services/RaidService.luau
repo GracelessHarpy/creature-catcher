@@ -130,10 +130,10 @@ function RaidService.TrySteal(thief: Player, victim: Player, creatureId: string)
 	end
 	local thiefProfile = DataService.Get(thief)
 	local victimProfile = DataService.Get(victim)
-	local def = Creatures.ById[creatureId]
-	if not thiefProfile or not victimProfile or not def or not isAlive(thief) then
+	if not thiefProfile or not victimProfile or not Creatures.Get(creatureId) or not isAlive(thief) then
 		return
 	end
+	local name = Creatures.DisplayName(creatureId)
 	if carrying[thief] then
 		deps.Notify(thief, "You're already carrying a creature! Get it home first.", "bad")
 		return
@@ -171,8 +171,8 @@ function RaidService.TrySteal(thief: Player, victim: Player, creatureId: string)
 		Started = os.clock(),
 		Visual = attachVisual(thief, creatureId),
 	}
-	deps.Notify(thief, `You grabbed {def.Name}! Run to your base pad before {victim.DisplayName} tags you!`, "rare")
-	deps.Notify(victim, `{thief.DisplayName} is stealing your {def.Name}! Tag them to stop it!`, "bad")
+	deps.Notify(thief, `You grabbed {name}! Run to your base pad before {victim.DisplayName} tags you!`, "rare")
+	deps.Notify(victim, `{thief.DisplayName} is stealing your {name}! Tag them to stop it!`, "bad")
 	deps.PushState(thief)
 end
 
@@ -185,9 +185,9 @@ function RaidService.OnHomePad(thief: Player)
 	local victim = carry.Victim
 	local thiefProfile = DataService.Get(thief)
 	local victimProfile = DataService.Get(victim)
-	local def = Creatures.ById[carry.CreatureId]
+	local def = Creatures.Get(carry.CreatureId)
 	local index = victimProfile and table.find(victimProfile.Creatures, carry.CreatureId)
-	if not thiefProfile or not victimProfile or not index then
+	if not thiefProfile or not victimProfile or not index or not def then
 		fail(thief, "The creature slipped away.", nil)
 		return
 	end
@@ -195,16 +195,18 @@ function RaidService.OnHomePad(thief: Player)
 	endCarry(thief)
 	table.remove(victimProfile.Creatures, index)
 	table.insert(thiefProfile.Creatures, carry.CreatureId)
-	thiefProfile.Discovered[carry.CreatureId] = true
+	thiefProfile.Discovered[def.Id] = true
+	local name = Creatures.DisplayName(carry.CreatureId)
+	local variant = Creatures.VariantOf(carry.CreatureId)
 	thiefProfile.Steals += 1
 	addShield(victim, Raid.ShieldAfterTheft)
 
 	deps.RefreshBase(thief)
 	deps.RefreshBase(victim)
-	deps.Notify(thief, `You stole {def.Name}!`, "good")
-	deps.Notify(victim, `{thief.DisplayName} stole your {def.Name}. Your base is shielded for a while.`, "bad")
-	if Rarities[def.Rarity].Order >= 5 then
-		deps.NotifyAll(`{thief.DisplayName} stole a {def.Rarity} {def.Name} from {victim.DisplayName}!`, "rare")
+	deps.Notify(thief, `You stole {name}!`, "good")
+	deps.Notify(victim, `{thief.DisplayName} stole your {name}. Your base is shielded for a while.`, "bad")
+	if Rarities[def.Rarity].Order >= 5 or variant.Order >= 2 then
+		deps.NotifyAll(`{thief.DisplayName} stole a {def.Rarity} {name} from {victim.DisplayName}!`, "rare")
 	end
 	deps.PushState(thief)
 	deps.PushState(victim)
