@@ -35,6 +35,79 @@ local function eye(parent: BasePart, offset: Vector3, size: number)
 	end
 end
 
+local function attach(body: BasePart, size: Vector3, offset: CFrame, color: Color3, shape: Enum.PartType?): Part
+	local p = Instance.new("Part")
+	p.Name = "Accessory"
+	p.Shape = shape or Enum.PartType.Block
+	p.Size = size
+	p.Color = color
+	p.Material = Enum.Material.Neon
+	p.CanCollide = false
+	p.CanQuery = false
+	p.Massless = true
+	p.TopSurface = Enum.SurfaceType.Smooth
+	p.BottomSurface = Enum.SurfaceType.Smooth
+	p.CFrame = body.CFrame * offset
+	p.Parent = body.Parent
+	local weld = Instance.new("WeldConstraint")
+	weld.Part0 = body
+	weld.Part1 = p
+	weld.Parent = p
+	return p
+end
+
+-- Simple extras that make weekly creatures look different from everything else.
+local function accessory(body: BasePart, kind: string, s: number)
+	local white = Color3.new(1, 1, 1)
+	local gold = Color3.fromRGB(255, 210, 60)
+	if kind == "Horns" then
+		for _, side in { -1, 1 } do
+			attach(
+				body,
+				Vector3.new(s * 0.14, s * 0.55, s * 0.14),
+				CFrame.new(side * s * 0.28, s * 0.55, 0) * CFrame.Angles(0, 0, -side * math.rad(20)),
+				white
+			)
+		end
+	elseif kind == "Halo" then
+		-- A cylinder's round faces point along X, so tip it to lie flat.
+		attach(
+			body,
+			Vector3.new(s * 0.06, s * 0.8, s * 0.8),
+			CFrame.new(0, s * 0.75, 0) * CFrame.Angles(0, 0, math.rad(90)),
+			gold,
+			Enum.PartType.Cylinder
+		)
+	elseif kind == "Wings" then
+		for _, side in { -1, 1 } do
+			attach(
+				body,
+				Vector3.new(s * 0.7, s * 0.5, s * 0.06),
+				CFrame.new(side * s * 0.7, s * 0.2, s * 0.15) * CFrame.Angles(0, side * math.rad(25), side * math.rad(15)),
+				white
+			)
+		end
+	elseif kind == "Crown" then
+		attach(
+			body,
+			Vector3.new(s * 0.22, s * 0.5, s * 0.5),
+			CFrame.new(0, s * 0.58, 0) * CFrame.Angles(0, 0, math.rad(90)),
+			gold,
+			Enum.PartType.Cylinder
+		)
+		for i = 0, 3 do
+			local angle = i * math.pi / 2
+			attach(
+				body,
+				Vector3.one * s * 0.14,
+				CFrame.new(math.cos(angle) * s * 0.2, s * 0.74, math.sin(angle) * s * 0.2),
+				white,
+				Enum.PartType.Ball
+			)
+		end
+	end
+end
+
 local RAINBOW = ColorSequence.new({
 	ColorSequenceKeypoint.new(0, Color3.fromRGB(255, 60, 60)),
 	ColorSequenceKeypoint.new(0.25, Color3.fromRGB(255, 220, 60)),
@@ -84,6 +157,12 @@ function CreatureModel.Build(key: string, showLabel: boolean?): Model
 	local eyeSize = def.Size * 0.28
 	eye(body, Vector3.new(-def.Size * 0.2, def.Size * 0.15, -def.Size * 0.42), eyeSize)
 	eye(body, Vector3.new(def.Size * 0.2, def.Size * 0.15, -def.Size * 0.42), eyeSize)
+
+	if def.Limited then
+		body.Material = Enum.Material.Glass
+		accessory(body, def.Accessory or "Halo", def.Size)
+		sparkle(body, ColorSequence.new(rarity.Color), 10)
+	end
 
 	if variant.Id == "Shiny" then
 		body.Reflectance = 0.35

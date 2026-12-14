@@ -142,7 +142,8 @@ local function chanceText(model: Model): string
 	if not state or not def or not bait then
 		return ""
 	end
-	if not state.Zones[def.Zone] then
+	local zone = model:GetAttribute("Zone")
+	if type(zone) == "string" and not state.Zones[zone] then
 		return "Zone locked"
 	end
 	local chance = math.clamp(bait.Power / Creatures.Difficulty(key) * state.Luck, GameConfig.MinCatchChance, GameConfig.MaxCatchChance)

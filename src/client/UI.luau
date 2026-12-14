@@ -11,6 +11,7 @@ local Zones = require(Shared.Config.Zones)
 local Creatures = require(Shared.Config.Creatures)
 local Rarities = require(Shared.Config.Rarities)
 local Monetization = require(Shared.Config.Monetization)
+local Weekly = require(Shared.Config.Weekly)
 local Format = require(Shared.Format)
 
 local UI = {}
@@ -237,6 +238,20 @@ local function buildHud()
 	incomeLabel = label(top, "+$0/s", UDim2.new(1, -16, 0.26, 0), UDim2.new(0, 8, 0.5, 0), COLORS.Good)
 	luckLabel = label(top, "", UDim2.new(1, -16, 0.2, 0), UDim2.new(0, 8, 0.77, 0), COLORS.Muted)
 
+	local weeklyLabel = label(gui, "", UDim2.new(0, 320, 0, 24), UDim2.new(0.5, -160, 0, 108), Rarities.Limited.Color)
+	weeklyLabel.TextStrokeTransparency = 0
+	table.insert(refreshers, function()
+		local def = state.WeeklyId and Creatures.ById[state.WeeklyId]
+		weeklyLabel.Visible = def ~= nil
+		if def then
+			local left: number = state.WeeklyLeft
+			local days = math.floor(left / 86400)
+			local hours = math.floor(left % 86400 / 3600)
+			local timeText = if days > 0 then `{days}d {hours}h` else `{hours}h {math.floor(left % 3600 / 60)}m`
+			weeklyLabel.Text = `Weekly: {def.Name} ({timeText} left)`
+		end
+	end)
+
 	local side = Instance.new("Frame")
 	side.BackgroundTransparency = 1
 	side.Size = UDim2.new(0, 110, 0, 5 * 54)
@@ -442,12 +457,51 @@ local function buildIndex()
 	bonus.LayoutOrder = order
 	table.insert(refreshers, function()
 		local found = 0
-		for _ in state.Discovered do
-			found += 1
+		for _, def in Creatures.List do
+			if state.Discovered[def.Id] then
+				found += 1
+			end
 		end
 		summary.Text = `Discovered {found} / {#Creatures.List}`
 		bonus.Text = `Finish a zone for +10% income forever. Zones finished: {state.ZonesCompleted}`
 	end)
+
+	order += 1
+	section(indexPanel, order, "Limited (one per week, then gone forever)")
+	for week, id in Weekly.Schedule do
+		local def = Creatures.ById[id]
+		if not def then
+			continue
+		end
+		order += 1
+		local frame = Instance.new("Frame")
+		frame.Size = UDim2.new(0.94, 0, 0, 36)
+		frame.BackgroundColor3 = Color3.fromRGB(35, 60, 70)
+		frame.LayoutOrder = order
+		frame.Parent = indexPanel
+		corner(frame, 8)
+		local nameLabel = label(frame, "", UDim2.new(0.5, -8, 0.8, 0), UDim2.new(0, 8, 0.1, 0))
+		nameLabel.TextXAlignment = Enum.TextXAlignment.Left
+		local statusLabel = label(frame, "", UDim2.new(0.46, 0, 0.7, 0), UDim2.new(0.52, 0, 0.15, 0))
+		statusLabel.TextXAlignment = Enum.TextXAlignment.Right
+		table.insert(refreshers, function()
+			local owned = state.Discovered[id] == true
+			local current: number = state.WeekNumber
+			frame.Visible = week <= current
+			nameLabel.Text = if owned or week == current then def.Name else "???"
+			nameLabel.TextColor3 = if owned then Rarities.Limited.Color else COLORS.Muted
+			if owned then
+				statusLabel.Text = "Collected"
+				statusLabel.TextColor3 = COLORS.Good
+			elseif week == current then
+				statusLabel.Text = "This week only!"
+				statusLabel.TextColor3 = COLORS.Gold
+			else
+				statusLabel.Text = "Missed"
+				statusLabel.TextColor3 = COLORS.Bad
+			end
+		end)
+	end
 
 	for _, zone in Zones.List do
 		order += 1

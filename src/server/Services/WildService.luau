@@ -11,6 +11,7 @@ local GameConfig = require(Shared.Config.GameConfig)
 local Creatures = require(Shared.Config.Creatures)
 local Rarities = require(Shared.Config.Rarities)
 local Variants = require(Shared.Config.Variants)
+local Weekly = require(Shared.Config.Weekly)
 local Zones = require(Shared.Config.Zones)
 local CreatureModel = require(Shared.CreatureModel)
 local Remotes = require(Shared.Remotes)
@@ -110,10 +111,17 @@ end
 
 local function spawnOne(zoneId: string)
 	local ground = zonePart(zoneId)
-	local def = pickCreature(zoneId)
-	if not ground or not def then
+	local picked = pickCreature(zoneId)
+	local tier: number? = nil
+	local weekly = Weekly.Current(os.time())
+	if weekly and rng:NextNumber() < Weekly.SpawnChance then
+		picked = weekly
+		tier = Zones.ById[zoneId].Order
+	end
+	if not ground or not picked then
 		return
 	end
+	local def: Creatures.Creature = picked
 	local variant = Variants.Normal
 	local roll = rng:NextNumber()
 	for _, candidate in Variants.List do
@@ -123,7 +131,7 @@ local function spawnOne(zoneId: string)
 		end
 		roll -= candidate.SpawnChance
 	end
-	local key = Creatures.MakeKey(def.Id, variant.Id)
+	local key = Creatures.MakeKey(def.Id, variant.Id, tier)
 	local model = CreatureModel.Build(key)
 	local body = model.PrimaryPart :: BasePart
 	model:PivotTo(CFrame.new(randomPointIn(ground, body.Size.Y / 2)))

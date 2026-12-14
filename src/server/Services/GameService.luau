@@ -12,6 +12,7 @@ local Baits = require(Shared.Config.Baits)
 local Zones = require(Shared.Config.Zones)
 local Rarities = require(Shared.Config.Rarities)
 local Monetization = require(Shared.Config.Monetization)
+local Weekly = require(Shared.Config.Weekly)
 local Remotes = require(Shared.Remotes)
 local Format = require(Shared.Format)
 
@@ -159,7 +160,11 @@ function GameService.PushState(player: Player)
 		end
 	end
 	local slots = effectiveSlots(player, profile)
+	local weekly, weeklyLeft = Weekly.Current(os.time())
 	StateEvent:FireClient(player, {
+		WeeklyId = if weekly then weekly.Id else nil,
+		WeeklyLeft = weeklyLeft,
+		WeekNumber = Weekly.WeekNumber(os.time()),
 		Cash = profile.Cash,
 		Bait = profile.Bait,
 		Slots = slots,

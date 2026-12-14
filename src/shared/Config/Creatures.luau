@@ -12,6 +12,11 @@ export type Creature = {
 	Color: Color3,
 	Size: number,
 	Shape: "Ball" | "Block",
+	-- Weekly limited creatures only:
+	Limited: boolean?,
+	Accessory: string?, -- "Horns" | "Halo" | "Wings" | "Crown"
+	TierIncome: { number }?, -- income by the zone number it was caught in
+	TierDifficulty: { number }?,
 }
 
 local function c(
@@ -79,7 +84,35 @@ local List: { Creature } = {
 	c("Infernova", "Volcano", "Mythic", 900_000, 2_300, rgb(255, 40, 90), 4.6),
 }
 
+-- Weekly limited creatures (see Weekly.luau for the schedule). They can appear in any
+-- zone, and are worth more when caught in a later zone, about the same as a Legendary there.
+local LIMITED_INCOME = { 150, 1_500, 18_000, 220_000 }
+local LIMITED_DIFFICULTY = { 30, 90, 270, 800 }
+
+local function limited(id: string, color: Color3, accessory: string, shape: ("Ball" | "Block")?): Creature
+	local creature = c(id, "Weekly", "Limited", LIMITED_INCOME[1], LIMITED_DIFFICULTY[1], color, 3.6, shape)
+	creature.Limited = true
+	creature.Accessory = accessory
+	creature.TierIncome = LIMITED_INCOME
+	creature.TierDifficulty = LIMITED_DIFFICULTY
+	return creature
+end
+
+local Limited: { Creature } = {
+	limited("Frostfang", rgb(150, 220, 255), "Horns"),
+	limited("Jinglepuff", rgb(220, 40, 50), "Crown"),
+	limited("Sparklet", rgb(255, 215, 80), "Halo"),
+	limited("Snowlet", rgb(245, 250, 255), "Wings"),
+	limited("Aurorabbit", rgb(70, 230, 190), "Halo"),
+	limited("Blizzardon", rgb(50, 80, 200), "Horns", "Block"),
+	limited("Cocoaloaf", rgb(130, 80, 50), "Crown", "Block"),
+	limited("Heartling", rgb(255, 110, 170), "Wings"),
+}
+
 local byId: { [string]: Creature } = {}
+for _, creature in Limited do
+	byId[creature.Id] = creature
+end
 local byZone: { [string]: { Creature } } = {}
 for _, creature in List do
 	byId[creature.Id] = creature
@@ -87,16 +120,21 @@ for _, creature in List do
 	table.insert(byZone[creature.Zone], creature)
 end
 
--- A "key" is how an owned or wild creature is stored: "Puffbun" or "Puffbun:Golden".
+-- A "key" is how an owned or wild creature is stored: "Puffbun", "Puffbun:Golden",
+-- or for weekly creatures "Frostfang:Normal:2" (the last part is the zone number it was caught in).
 local Variants = require(script.Parent.Variants)
 
 local Creatures = {
-	List = List,
-	ById = byId,
+	List = List, -- regular creatures only
+	Limited = Limited,
+	ById = byId, -- regular and limited
 	ByZone = byZone,
 }
 
-function Creatures.MakeKey(id: string, variantId: string?): string
+function Creatures.MakeKey(id: string, variantId: string?, tier: number?): string
+	if tier then
+		return id .. ":" .. (variantId or "Normal") .. ":" .. tier
+	end
 	if variantId and variantId ~= "Normal" then
 		return id .. ":" .. variantId
 	end
@@ -113,14 +151,28 @@ function Creatures.VariantOf(key: string): Variants.Variant
 	return (variantId and Variants.ById[variantId]) or Variants.Normal
 end
 
+local function tierValue(key: string, values: { number }?, fallback: number): number
+	if not values then
+		return fallback
+	end
+	local tier = tonumber(string.split(key, ":")[3]) or 1
+	return values[math.clamp(tier, 1, #values)]
+end
+
 function Creatures.Income(key: string): number
 	local def = Creatures.Get(key)
-	return if def then def.Income * Creatures.VariantOf(key).IncomeMult else 0
+	if not def then
+		return 0
+	end
+	return tierValue(key, def.TierIncome, def.Income) * Creatures.VariantOf(key).IncomeMult
 end
 
 function Creatures.Difficulty(key: string): number
 	local def = Creatures.Get(key)
-	return if def then def.Difficulty * Creatures.VariantOf(key).DifficultyMult else math.huge
+	if not def then
+		return math.huge
+	end
+	return tierValue(key, def.TierDifficulty, def.Difficulty) * Creatures.VariantOf(key).DifficultyMult
 end
 
 -- "Golden Puffbun" or just "Puffbun".

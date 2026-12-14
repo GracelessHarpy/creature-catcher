@@ -60,6 +60,11 @@ export type Creature = {
 	Color: Color3,
 	Size: number,
 	Shape: "Ball" | "Block",
+	-- Weekly limited creatures only:
+	Limited: boolean?,
+	Accessory: string?, -- "Horns" | "Halo" | "Wings" | "Crown"
+	TierIncome: { number }?, -- income by the zone number it was caught in
+	TierDifficulty: { number }?,
 }
 
 local function c(
@@ -127,7 +132,35 @@ local List: { Creature } = {
 	c("Infernova", "Volcano", "Mythic", 900_000, 2_300, rgb(255, 40, 90), 4.6),
 }
 
+-- Weekly limited creatures (see Weekly.luau for the schedule). They can appear in any
+-- zone, and are worth more when caught in a later zone, about the same as a Legendary there.
+local LIMITED_INCOME = { 150, 1_500, 18_000, 220_000 }
+local LIMITED_DIFFICULTY = { 30, 90, 270, 800 }
+
+local function limited(id: string, color: Color3, accessory: string, shape: ("Ball" | "Block")?): Creature
+	local creature = c(id, "Weekly", "Limited", LIMITED_INCOME[1], LIMITED_DIFFICULTY[1], color, 3.6, shape)
+	creature.Limited = true
+	creature.Accessory = accessory
+	creature.TierIncome = LIMITED_INCOME
+	creature.TierDifficulty = LIMITED_DIFFICULTY
+	return creature
+end
+
+local Limited: { Creature } = {
+	limited("Frostfang", rgb(150, 220, 255), "Horns"),
+	limited("Jinglepuff", rgb(220, 40, 50), "Crown"),
+	limited("Sparklet", rgb(255, 215, 80), "Halo"),
+	limited("Snowlet", rgb(245, 250, 255), "Wings"),
+	limited("Aurorabbit", rgb(70, 230, 190), "Halo"),
+	limited("Blizzardon", rgb(50, 80, 200), "Horns", "Block"),
+	limited("Cocoaloaf", rgb(130, 80, 50), "Crown", "Block"),
+	limited("Heartling", rgb(255, 110, 170), "Wings"),
+}
+
 local byId: { [string]: Creature } = {}
+for _, creature in Limited do
+	byId[creature.Id] = creature
+end
 local byZone: { [string]: { Creature } } = {}
 for _, creature in List do
 	byId[creature.Id] = creature
@@ -135,16 +168,21 @@ for _, creature in List do
 	table.insert(byZone[creature.Zone], creature)
 end
 
--- A "key" is how an owned or wild creature is stored: "Puffbun" or "Puffbun:Golden".
+-- A "key" is how an owned or wild creature is stored: "Puffbun", "Puffbun:Golden",
+-- or for weekly creatures "Frostfang:Normal:2" (the last part is the zone number it was caught in).
 local Variants = require(script.Parent.Variants)
 
 local Creatures = {
-	List = List,
-	ById = byId,
+	List = List, -- regular creatures only
+	Limited = Limited,
+	ById = byId, -- regular and limited
 	ByZone = byZone,
 }
 
-function Creatures.MakeKey(id: string, variantId: string?): string
+function Creatures.MakeKey(id: string, variantId: string?, tier: number?): string
+	if tier then
+		return id .. ":" .. (variantId or "Normal") .. ":" .. tier
+	end
 	if variantId and variantId ~= "Normal" then
 		return id .. ":" .. variantId
 	end
@@ -161,14 +199,28 @@ function Creatures.VariantOf(key: string): Variants.Variant
 	return (variantId and Variants.ById[variantId]) or Variants.Normal
 end
 
+local function tierValue(key: string, values: { number }?, fallback: number): number
+	if not values then
+		return fallback
+	end
+	local tier = tonumber(string.split(key, ":")[3]) or 1
+	return values[math.clamp(tier, 1, #values)]
+end
+
 function Creatures.Income(key: string): number
 	local def = Creatures.Get(key)
-	return if def then def.Income * Creatures.VariantOf(key).IncomeMult else 0
+	if not def then
+		return 0
+	end
+	return tierValue(key, def.TierIncome, def.Income) * Creatures.VariantOf(key).IncomeMult
 end
 
 function Creatures.Difficulty(key: string): number
 	local def = Creatures.Get(key)
-	return if def then def.Difficulty * Creatures.VariantOf(key).DifficultyMult else math.huge
+	if not def then
+		return math.huge
+	end
+	return tierValue(key, def.TierDifficulty, def.Difficulty) * Creatures.VariantOf(key).DifficultyMult
 end
 
 -- "Golden Puffbun" or just "Puffbun".
@@ -304,6 +356,8 @@ local Rarities: { [string]: Rarity } = {
 	Rare = { Name = "Rare", Order = 3, Color = Color3.fromRGB(70, 150, 255), SpawnWeight = 10 },
 	Epic = { Name = "Epic", Order = 4, Color = Color3.fromRGB(180, 90, 255), SpawnWeight = 4 },
 	Legendary = { Name = "Legendary", Order = 5, Color = Color3.fromRGB(255, 190, 40), SpawnWeight = 0.9 },
+	-- Weekly creatures. SpawnWeight 0 because Weekly.luau controls how often they appear.
+	Limited = { Name = "Limited", Order = 7, Color = Color3.fromRGB(80, 255, 240), SpawnWeight = 0 },
 	Mythic = { Name = "Mythic", Order = 6, Color = Color3.fromRGB(255, 70, 120), SpawnWeight = 0.1 },
 }
 
@@ -383,6 +437,58 @@ return {
         </Item>
         <Item class="ModuleScript" referent="9">
           <Properties>
+            <string name="Name">Weekly</string>
+            <string name="Source"><![CDATA[--!strict
+-- Weekly limited creatures. One is active per week, spawns rarely in every zone,
+-- and can never be caught again once its week ends.
+--
+-- To add more weeks: add a creature to the Limited list in Creatures.luau,
+-- then add its id to the end of Schedule below. Never reorder or remove old entries.
+
+local Creatures = require(script.Parent.Creatures)
+
+local WEEK = 7 * 24 * 60 * 60
+
+local Weekly = {
+	-- Week 1 starts Friday Dec 18, 2026 at 18:00 UTC (noon US Central). A new week starts every Friday.
+	StartTime = 1797616800,
+	-- Chance that any new wild spawn is the weekly creature.
+	SpawnChance = 1 / 100,
+	Schedule = {
+		"Frostfang",
+		"Jinglepuff",
+		"Sparklet",
+		"Snowlet",
+		"Aurorabbit",
+		"Blizzardon",
+		"Cocoaloaf",
+		"Heartling",
+	},
+}
+
+-- Which week number it is (1 = first week). Before the start date this is 1, so the
+-- first creature can be tested early. Past the end of the schedule there is no weekly creature.
+function Weekly.WeekNumber(now: number): number
+	return math.max(1, math.floor((now - Weekly.StartTime) / WEEK) + 1)
+end
+
+-- The active creature (or nil) and the seconds left in its week.
+function Weekly.Current(now: number): (Creatures.Creature?, number)
+	local week = Weekly.WeekNumber(now)
+	local id = Weekly.Schedule[week]
+	local endsAt = Weekly.StartTime + week * WEEK
+	if not id then
+		return nil, 0
+	end
+	return Creatures.ById[id], math.max(0, endsAt - now)
+end
+
+return Weekly
+]]></string>
+          </Properties>
+        </Item>
+        <Item class="ModuleScript" referent="10">
+          <Properties>
             <string name="Name">Zones</string>
             <string name="Source"><![CDATA[--!strict
 export type Zone = {
@@ -413,7 +519,7 @@ return {
           </Properties>
         </Item>
       </Item>
-      <Item class="ModuleScript" referent="10">
+      <Item class="ModuleScript" referent="11">
         <Properties>
           <string name="Name">CreatureModel</string>
           <string name="Source"><![CDATA[--!strict
@@ -450,6 +556,79 @@ local function eye(parent: BasePart, offset: Vector3, size: number)
 		weld.Part0 = parent
 		weld.Part1 = p
 		weld.Parent = p
+	end
+end
+
+local function attach(body: BasePart, size: Vector3, offset: CFrame, color: Color3, shape: Enum.PartType?): Part
+	local p = Instance.new("Part")
+	p.Name = "Accessory"
+	p.Shape = shape or Enum.PartType.Block
+	p.Size = size
+	p.Color = color
+	p.Material = Enum.Material.Neon
+	p.CanCollide = false
+	p.CanQuery = false
+	p.Massless = true
+	p.TopSurface = Enum.SurfaceType.Smooth
+	p.BottomSurface = Enum.SurfaceType.Smooth
+	p.CFrame = body.CFrame * offset
+	p.Parent = body.Parent
+	local weld = Instance.new("WeldConstraint")
+	weld.Part0 = body
+	weld.Part1 = p
+	weld.Parent = p
+	return p
+end
+
+-- Simple extras that make weekly creatures look different from everything else.
+local function accessory(body: BasePart, kind: string, s: number)
+	local white = Color3.new(1, 1, 1)
+	local gold = Color3.fromRGB(255, 210, 60)
+	if kind == "Horns" then
+		for _, side in { -1, 1 } do
+			attach(
+				body,
+				Vector3.new(s * 0.14, s * 0.55, s * 0.14),
+				CFrame.new(side * s * 0.28, s * 0.55, 0) * CFrame.Angles(0, 0, -side * math.rad(20)),
+				white
+			)
+		end
+	elseif kind == "Halo" then
+		-- A cylinder's round faces point along X, so tip it to lie flat.
+		attach(
+			body,
+			Vector3.new(s * 0.06, s * 0.8, s * 0.8),
+			CFrame.new(0, s * 0.75, 0) * CFrame.Angles(0, 0, math.rad(90)),
+			gold,
+			Enum.PartType.Cylinder
+		)
+	elseif kind == "Wings" then
+		for _, side in { -1, 1 } do
+			attach(
+				body,
+				Vector3.new(s * 0.7, s * 0.5, s * 0.06),
+				CFrame.new(side * s * 0.7, s * 0.2, s * 0.15) * CFrame.Angles(0, side * math.rad(25), side * math.rad(15)),
+				white
+			)
+		end
+	elseif kind == "Crown" then
+		attach(
+			body,
+			Vector3.new(s * 0.22, s * 0.5, s * 0.5),
+			CFrame.new(0, s * 0.58, 0) * CFrame.Angles(0, 0, math.rad(90)),
+			gold,
+			Enum.PartType.Cylinder
+		)
+		for i = 0, 3 do
+			local angle = i * math.pi / 2
+			attach(
+				body,
+				Vector3.one * s * 0.14,
+				CFrame.new(math.cos(angle) * s * 0.2, s * 0.74, math.sin(angle) * s * 0.2),
+				white,
+				Enum.PartType.Ball
+			)
+		end
 	end
 end
 
@@ -502,6 +681,12 @@ function CreatureModel.Build(key: string, showLabel: boolean?): Model
 	local eyeSize = def.Size * 0.28
 	eye(body, Vector3.new(-def.Size * 0.2, def.Size * 0.15, -def.Size * 0.42), eyeSize)
 	eye(body, Vector3.new(def.Size * 0.2, def.Size * 0.15, -def.Size * 0.42), eyeSize)
+
+	if def.Limited then
+		body.Material = Enum.Material.Glass
+		accessory(body, def.Accessory or "Halo", def.Size)
+		sparkle(body, ColorSequence.new(rarity.Color), 10)
+	end
 
 	if variant.Id == "Shiny" then
 		body.Reflectance = 0.35
@@ -576,7 +761,7 @@ return CreatureModel
 ]]></string>
         </Properties>
       </Item>
-      <Item class="ModuleScript" referent="11">
+      <Item class="ModuleScript" referent="12">
         <Properties>
           <string name="Name">Format</string>
           <string name="Source"><![CDATA[--!strict
@@ -606,7 +791,7 @@ return Format
 ]]></string>
         </Properties>
       </Item>
-      <Item class="ModuleScript" referent="12">
+      <Item class="ModuleScript" referent="13">
         <Properties>
           <string name="Name">Remotes</string>
           <string name="Source"><![CDATA[--!strict
@@ -660,11 +845,11 @@ return Remotes
       </Item>
     </Item>
   </Item>
-  <Item class="ServerScriptService" referent="13">
+  <Item class="ServerScriptService" referent="14">
     <Properties>
       <string name="Name">ServerScriptService</string>
     </Properties>
-    <Item class="Script" referent="14">
+    <Item class="Script" referent="15">
       <Properties>
         <string name="Name">Server</string>
         <token name="RunContext">0</token>
@@ -687,11 +872,11 @@ GameService.Start()
 print("[CreatureCatcher] Server started")
 ]]></string>
       </Properties>
-      <Item class="Folder" referent="15">
+      <Item class="Folder" referent="16">
         <Properties>
           <string name="Name">Services</string>
         </Properties>
-        <Item class="ModuleScript" referent="16">
+        <Item class="ModuleScript" referent="17">
           <Properties>
             <string name="Name">DataService</string>
             <string name="Source"><![CDATA[--!strict
@@ -893,7 +1078,7 @@ return DataService
 ]]></string>
           </Properties>
         </Item>
-        <Item class="ModuleScript" referent="17">
+        <Item class="ModuleScript" referent="18">
           <Properties>
             <string name="Name">GameService</string>
             <string name="Source"><![CDATA[--!strict
@@ -910,6 +1095,7 @@ local Baits = require(Shared.Config.Baits)
 local Zones = require(Shared.Config.Zones)
 local Rarities = require(Shared.Config.Rarities)
 local Monetization = require(Shared.Config.Monetization)
+local Weekly = require(Shared.Config.Weekly)
 local Remotes = require(Shared.Remotes)
 local Format = require(Shared.Format)
 
@@ -1057,7 +1243,11 @@ function GameService.PushState(player: Player)
 		end
 	end
 	local slots = effectiveSlots(player, profile)
+	local weekly, weeklyLeft = Weekly.Current(os.time())
 	StateEvent:FireClient(player, {
+		WeeklyId = if weekly then weekly.Id else nil,
+		WeeklyLeft = weeklyLeft,
+		WeekNumber = Weekly.WeekNumber(os.time()),
 		Cash = profile.Cash,
 		Bait = profile.Bait,
 		Slots = slots,
@@ -1543,7 +1733,7 @@ return GameService
 ]]></string>
           </Properties>
         </Item>
-        <Item class="ModuleScript" referent="18">
+        <Item class="ModuleScript" referent="19">
           <Properties>
             <string name="Name">MonetizationService</string>
             <string name="Source"><![CDATA[--!strict
@@ -1664,7 +1854,7 @@ return MonetizationService
 ]]></string>
           </Properties>
         </Item>
-        <Item class="ModuleScript" referent="19">
+        <Item class="ModuleScript" referent="20">
           <Properties>
             <string name="Name">PlotService</string>
             <string name="Source"><![CDATA[--!strict
@@ -1905,7 +2095,7 @@ return PlotService
 ]]></string>
           </Properties>
         </Item>
-        <Item class="ModuleScript" referent="20">
+        <Item class="ModuleScript" referent="21">
           <Properties>
             <string name="Name">RaidService</string>
             <string name="Source"><![CDATA[--!strict
@@ -2189,7 +2379,7 @@ return RaidService
 ]]></string>
           </Properties>
         </Item>
-        <Item class="ModuleScript" referent="21">
+        <Item class="ModuleScript" referent="22">
           <Properties>
             <string name="Name">WildService</string>
             <string name="Source"><![CDATA[--!strict
@@ -2205,6 +2395,7 @@ local GameConfig = require(Shared.Config.GameConfig)
 local Creatures = require(Shared.Config.Creatures)
 local Rarities = require(Shared.Config.Rarities)
 local Variants = require(Shared.Config.Variants)
+local Weekly = require(Shared.Config.Weekly)
 local Zones = require(Shared.Config.Zones)
 local CreatureModel = require(Shared.CreatureModel)
 local Remotes = require(Shared.Remotes)
@@ -2304,10 +2495,17 @@ end
 
 local function spawnOne(zoneId: string)
 	local ground = zonePart(zoneId)
-	local def = pickCreature(zoneId)
-	if not ground or not def then
+	local picked = pickCreature(zoneId)
+	local tier: number? = nil
+	local weekly = Weekly.Current(os.time())
+	if weekly and rng:NextNumber() < Weekly.SpawnChance then
+		picked = weekly
+		tier = Zones.ById[zoneId].Order
+	end
+	if not ground or not picked then
 		return
 	end
+	local def: Creatures.Creature = picked
 	local variant = Variants.Normal
 	local roll = rng:NextNumber()
 	for _, candidate in Variants.List do
@@ -2317,7 +2515,7 @@ local function spawnOne(zoneId: string)
 		end
 		roll -= candidate.SpawnChance
 	end
-	local key = Creatures.MakeKey(def.Id, variant.Id)
+	local key = Creatures.MakeKey(def.Id, variant.Id, tier)
 	local model = CreatureModel.Build(key)
 	local body = model.PrimaryPart :: BasePart
 	model:PivotTo(CFrame.new(randomPointIn(ground, body.Size.Y / 2)))
@@ -2399,7 +2597,7 @@ return WildService
 ]]></string>
           </Properties>
         </Item>
-        <Item class="ModuleScript" referent="22">
+        <Item class="ModuleScript" referent="23">
           <Properties>
             <string name="Name">WorldBuilder</string>
             <string name="Source"><![CDATA[--!strict
@@ -2566,15 +2764,15 @@ return WorldBuilder
       </Item>
     </Item>
   </Item>
-  <Item class="StarterPlayer" referent="23">
+  <Item class="StarterPlayer" referent="24">
     <Properties>
       <string name="Name">StarterPlayer</string>
     </Properties>
-    <Item class="StarterPlayerScripts" referent="24">
+    <Item class="StarterPlayerScripts" referent="25">
       <Properties>
         <string name="Name">StarterPlayerScripts</string>
       </Properties>
-      <Item class="LocalScript" referent="25">
+      <Item class="LocalScript" referent="26">
         <Properties>
           <string name="Name">Client</string>
           <string name="Source"><![CDATA[--!strict
@@ -2721,7 +2919,8 @@ local function chanceText(model: Model): string
 	if not state or not def or not bait then
 		return ""
 	end
-	if not state.Zones[def.Zone] then
+	local zone = model:GetAttribute("Zone")
+	if type(zone) == "string" and not state.Zones[zone] then
 		return "Zone locked"
 	end
 	local chance = math.clamp(bait.Power / Creatures.Difficulty(key) * state.Luck, GameConfig.MinCatchChance, GameConfig.MaxCatchChance)
@@ -2747,7 +2946,7 @@ UserInputService.InputChanged:Connect(function(input)
 end)
 ]]></string>
         </Properties>
-        <Item class="ModuleScript" referent="26">
+        <Item class="ModuleScript" referent="27">
           <Properties>
             <string name="Name">UI</string>
             <string name="Source"><![CDATA[--!strict
@@ -2763,6 +2962,7 @@ local Zones = require(Shared.Config.Zones)
 local Creatures = require(Shared.Config.Creatures)
 local Rarities = require(Shared.Config.Rarities)
 local Monetization = require(Shared.Config.Monetization)
+local Weekly = require(Shared.Config.Weekly)
 local Format = require(Shared.Format)
 
 local UI = {}
@@ -2989,6 +3189,20 @@ local function buildHud()
 	incomeLabel = label(top, "+$0/s", UDim2.new(1, -16, 0.26, 0), UDim2.new(0, 8, 0.5, 0), COLORS.Good)
 	luckLabel = label(top, "", UDim2.new(1, -16, 0.2, 0), UDim2.new(0, 8, 0.77, 0), COLORS.Muted)
 
+	local weeklyLabel = label(gui, "", UDim2.new(0, 320, 0, 24), UDim2.new(0.5, -160, 0, 108), Rarities.Limited.Color)
+	weeklyLabel.TextStrokeTransparency = 0
+	table.insert(refreshers, function()
+		local def = state.WeeklyId and Creatures.ById[state.WeeklyId]
+		weeklyLabel.Visible = def ~= nil
+		if def then
+			local left: number = state.WeeklyLeft
+			local days = math.floor(left / 86400)
+			local hours = math.floor(left % 86400 / 3600)
+			local timeText = if days > 0 then `{days}d {hours}h` else `{hours}h {math.floor(left % 3600 / 60)}m`
+			weeklyLabel.Text = `Weekly: {def.Name} ({timeText} left)`
+		end
+	end)
+
 	local side = Instance.new("Frame")
 	side.BackgroundTransparency = 1
 	side.Size = UDim2.new(0, 110, 0, 5 * 54)
@@ -3194,12 +3408,51 @@ local function buildIndex()
 	bonus.LayoutOrder = order
 	table.insert(refreshers, function()
 		local found = 0
-		for _ in state.Discovered do
-			found += 1
+		for _, def in Creatures.List do
+			if state.Discovered[def.Id] then
+				found += 1
+			end
 		end
 		summary.Text = `Discovered {found} / {#Creatures.List}`
 		bonus.Text = `Finish a zone for +10% income forever. Zones finished: {state.ZonesCompleted}`
 	end)
+
+	order += 1
+	section(indexPanel, order, "Limited (one per week, then gone forever)")
+	for week, id in Weekly.Schedule do
+		local def = Creatures.ById[id]
+		if not def then
+			continue
+		end
+		order += 1
+		local frame = Instance.new("Frame")
+		frame.Size = UDim2.new(0.94, 0, 0, 36)
+		frame.BackgroundColor3 = Color3.fromRGB(35, 60, 70)
+		frame.LayoutOrder = order
+		frame.Parent = indexPanel
+		corner(frame, 8)
+		local nameLabel = label(frame, "", UDim2.new(0.5, -8, 0.8, 0), UDim2.new(0, 8, 0.1, 0))
+		nameLabel.TextXAlignment = Enum.TextXAlignment.Left
+		local statusLabel = label(frame, "", UDim2.new(0.46, 0, 0.7, 0), UDim2.new(0.52, 0, 0.15, 0))
+		statusLabel.TextXAlignment = Enum.TextXAlignment.Right
+		table.insert(refreshers, function()
+			local owned = state.Discovered[id] == true
+			local current: number = state.WeekNumber
+			frame.Visible = week <= current
+			nameLabel.Text = if owned or week == current then def.Name else "???"
+			nameLabel.TextColor3 = if owned then Rarities.Limited.Color else COLORS.Muted
+			if owned then
+				statusLabel.Text = "Collected"
+				statusLabel.TextColor3 = COLORS.Good
+			elseif week == current then
+				statusLabel.Text = "This week only!"
+				statusLabel.TextColor3 = COLORS.Gold
+			else
+				statusLabel.Text = "Missed"
+				statusLabel.TextColor3 = COLORS.Bad
+			end
+		end)
+	end
 
 	for _, zone in Zones.List do
 		order += 1
