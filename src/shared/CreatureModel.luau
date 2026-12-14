@@ -288,7 +288,7 @@ function CreatureModel.Build(key: string, showLabel: boolean?): Model
 	body.Shape = if def.Shape == "Block" then Enum.PartType.Block else Enum.PartType.Ball
 	body.Size = Vector3.one * def.Size
 	body.Color = def.Color
-	body.Material = if rarity.Order >= 5 then Enum.Material.Neon else Enum.Material.SmoothPlastic
+	body.Material = Enum.Material.SmoothPlastic
 	body.Anchored = true
 	body.CanCollide = false
 	body.TopSurface = Enum.SurfaceType.Smooth
@@ -297,8 +297,8 @@ function CreatureModel.Build(key: string, showLabel: boolean?): Model
 	model.PrimaryPart = body
 
 	local eyeSize = def.Size * 0.28
-	eye(body, Vector3.new(-def.Size * 0.2, def.Size * 0.15, -def.Size * 0.42), eyeSize)
-	eye(body, Vector3.new(def.Size * 0.2, def.Size * 0.15, -def.Size * 0.42), eyeSize)
+	eye(body, Vector3.new(-def.Size * 0.2, def.Size * 0.15, -def.Size * 0.46), eyeSize)
+	eye(body, Vector3.new(def.Size * 0.2, def.Size * 0.15, -def.Size * 0.46), eyeSize)
 
 	if def.Limited then
 		body.Material = Enum.Material.Glass
