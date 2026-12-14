@@ -1,0 +1,52 @@
+# Creature Catcher
+
+A Roblox creature-collecting simulator. Lure wild creatures with bait, catch them,
+and show them off on your base, where each one earns cash every second.
+Spend cash on better bait, bigger bases and new zones, then rebirth for permanent bonuses.
+
+## Play it in Studio (no setup needed)
+
+1. Open **Roblox Studio** and sign in.
+2. Double-click `CreatureCatcher.rbxlx` (or in Studio: **File > Open from File**).
+3. Press **Play** (F5). The map builds itself when the game starts.
+4. Walk forward into Sunny Meadow, pick a bait at the bottom, and click a creature.
+5. Press **Base** to go home, then step on the green pad to collect your cash.
+
+Progress won't save in Studio until step 2 below is done. That's normal.
+
+## Publish it
+
+1. **File > Publish to Roblox**, create a new game, name it.
+2. **Home > Game Settings > Security**: turn on **Enable Studio Access to API Services** (lets saving work in Studio).
+3. In Game Settings, set it to **Public** when you're ready for players.
+
+## Turn on monetization
+
+1. On [create.roblox.com](https://create.roblox.com), open your game > **Monetization**.
+2. Create the passes and products listed in `src/shared/Config/Monetization.luau`
+   (2x Cash, Auto Collect, Lucky Hands, VIP; 2x Luck, Cash Pack, Bait Crate).
+3. Copy each ID into that file in place of the `0`. Store buttons appear automatically for any ID that isn't 0.
+
+## Where to change things
+
+| What | File |
+| --- | --- |
+| Creatures (names, income, difficulty, colors) | `src/shared/Config/Creatures.luau` |
+| Bait prices and power | `src/shared/Config/Baits.luau` |
+| Zone unlock prices | `src/shared/Config/Zones.luau` |
+| Starting cash, slots, rebirth cost | `src/shared/Config/GameConfig.luau` |
+| Robux passes and products | `src/shared/Config/Monetization.luau` |
+
+## How the code is laid out
+
+- `src/server` : game rules (saving, catching, income, shop, purchases, spawning)
+- `src/client` : on-screen UI and click/tap to catch
+- `src/shared` : config and helpers used by both
+
+Built with [Rojo](https://rojo.space). To rebuild the place file: `rojo build default.project.json -o CreatureCatcher.rbxlx`.
+
+## Not in this first version (planned next)
+
+- Raids: stealing rare creatures from other players' bases
+- Real creature models and sounds (creatures are simple shapes for now)
+- Daily rewards, limited-time event creatures, index/collection book

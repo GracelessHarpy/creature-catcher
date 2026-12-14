@@ -1,0 +1,573 @@
+--!strict
+-- The game rules: income, catching, shop, rebirth, purchases, and syncing state to the client.
+
+local Players = game:GetService("Players")
+local TweenService = game:GetService("TweenService")
+local Workspace = game:GetService("Workspace")
+
+local Shared = game:GetService("ReplicatedStorage"):WaitForChild("Shared")
+local GameConfig = require(Shared.Config.GameConfig)
+local Creatures = require(Shared.Config.Creatures)
+local Baits = require(Shared.Config.Baits)
+local Zones = require(Shared.Config.Zones)
+local Rarities = require(Shared.Config.Rarities)
+local Monetization = require(Shared.Config.Monetization)
+local Remotes = require(Shared.Remotes)
+local Format = require(Shared.Format)
+
+local DataService = require(script.Parent.DataService)
+local PlotService = require(script.Parent.PlotService)
+local WildService = require(script.Parent.WildService)
+local MonetizationService = require(script.Parent.MonetizationService)
+
+type Profile = DataService.Profile
+
+local GameService = {}
+
+local lastThrow: { [Player]: number } = {}
+local requestTimes: { [Player]: { number } } = {}
+local rng = Random.new()
+
+local StateEvent = Remotes.Event("State")
+local NotifyEvent = Remotes.Event("Notify")
+local CatchResultEvent = Remotes.Event("CatchResult")
+
+---------------------------------------------------------------------
+-- Helpers
+---------------------------------------------------------------------
+
+local function notify(player: Player, text: string, kind: string?)
+	NotifyEvent:FireClient(player, text, kind or "info")
+end
+
+local function effectiveSlots(player: Player, profile: Profile): number
+	local slots = profile.Slots
+	if MonetizationService.Has(player, "VIP") then
+		slots += 5
+	end
+	return math.min(slots, GameConfig.MaxBaseSlots + 5)
+end
+
+-- Owned creature ids sorted best income first.
+local function sortedCreatures(profile: Profile): { string }
+	local list = table.clone(profile.Creatures)
+	table.sort(list, function(a, b)
+		local da, db = Creatures.ById[a], Creatures.ById[b]
+		local ia = if da then da.Income else 0
+		local ib = if db then db.Income else 0
+		return ia > ib
+	end)
+	return list
+end
+
+local function baseCreatures(player: Player, profile: Profile): { string }
+	local sorted = sortedCreatures(profile)
+	local slots = effectiveSlots(player, profile)
+	local shown = {}
+	for i = 1, math.min(slots, #sorted) do
+		shown[i] = sorted[i]
+	end
+	return shown
+end
+
+local function incomeMultiplier(player: Player, profile: Profile): number
+	local mult = 1 + profile.Rebirths * GameConfig.RebirthIncomeBonus
+	if MonetizationService.Has(player, "DoubleCash") then
+		mult *= 2
+	end
+	return mult
+end
+
+function GameService.IncomePerSecond(player: Player): number
+	local profile = DataService.Get(player)
+	if not profile then
+		return 0
+	end
+	local total = 0
+	for _, id in baseCreatures(player, profile) do
+		local def = Creatures.ById[id]
+		if def then
+			total += def.Income
+		end
+	end
+	return total * incomeMultiplier(player, profile)
+end
+
+local function luck(player: Player, profile: Profile): number
+	local value = 1
+	if MonetizationService.Has(player, "LuckyHands") then
+		value *= 1.5
+	end
+	if profile.LuckBoostUntil > os.time() then
+		value *= 2
+	end
+	return value
+end
+
+local function catchChance(player: Player, profile: Profile, baitId: string, creatureId: string): number
+	local bait = Baits.ById[baitId]
+	local def = Creatures.ById[creatureId]
+	if not bait or not def then
+		return 0
+	end
+	local chance = bait.Power / def.Difficulty * luck(player, profile)
+	return math.clamp(chance, GameConfig.MinCatchChance, GameConfig.MaxCatchChance)
+end
+
+local function updateLeaderstats(player: Player, profile: Profile)
+	local stats = player:FindFirstChild("leaderstats")
+	if not stats then
+		return
+	end
+	local cash = stats:FindFirstChild("Cash")
+	if cash and cash:IsA("StringValue") then
+		cash.Value = Format.Cash(profile.Cash)
+	end
+	local caught = stats:FindFirstChild("Caught")
+	if caught and caught:IsA("IntValue") then
+		caught.Value = profile.TotalCaught
+	end
+end
+
+function GameService.PushState(player: Player)
+	local profile = DataService.Get(player)
+	if not profile then
+		return
+	end
+	local available: { Passes: { [string]: boolean }, Products: { [string]: boolean } } = { Passes = {}, Products = {} }
+	for k, pass in Monetization.GamePasses do
+		if pass.Id ~= 0 then
+			available.Passes[k] = true
+		end
+	end
+	for k, product in Monetization.Products do
+		if product.Id ~= 0 then
+			available.Products[k] = true
+		end
+	end
+	local slots = effectiveSlots(player, profile)
+	StateEvent:FireClient(player, {
+		Cash = profile.Cash,
+		Bait = profile.Bait,
+		Slots = slots,
+		SlotsBought = profile.Slots,
+		MaxSlots = GameConfig.MaxBaseSlots,
+		SlotCost = GameConfig.SlotCost(profile.Slots),
+		Zones = profile.Zones,
+		Rebirths = profile.Rebirths,
+		RebirthCost = GameConfig.RebirthCost(profile.Rebirths),
+		Income = GameService.IncomePerSecond(player),
+		Stored = PlotService.GetStored(player),
+		Luck = luck(player, profile),
+		LuckBoostLeft = math.max(0, profile.LuckBoostUntil - os.time()),
+		Passes = MonetizationService.OwnedList(player),
+		Available = available,
+		Owned = #profile.Creatures,
+		Storage = math.max(0, #profile.Creatures - slots),
+		TotalCaught = profile.TotalCaught,
+		Discovered = profile.Discovered,
+	})
+	updateLeaderstats(player, profile)
+end
+
+local function refreshBase(player: Player)
+	local profile = DataService.Get(player)
+	if profile then
+		PlotService.Render(player, baseCreatures(player, profile), effectiveSlots(player, profile))
+	end
+end
+
+local function addCash(player: Player, amount: number)
+	local profile = DataService.Get(player)
+	if profile then
+		profile.Cash += amount
+	end
+end
+
+---------------------------------------------------------------------
+-- Catching
+---------------------------------------------------------------------
+
+local function throwVisual(from: Vector3, to: Vector3, color: Color3, duration: number)
+	local bait = Instance.new("Part")
+	bait.Name = "ThrownBait"
+	bait.Shape = Enum.PartType.Ball
+	bait.Size = Vector3.one * 1.2
+	bait.Color = color
+	bait.Material = Enum.Material.Neon
+	bait.Anchored = true
+	bait.CanCollide = false
+	bait.CanQuery = false
+	bait.Position = from
+	bait.Parent = Workspace
+	TweenService:Create(bait, TweenInfo.new(duration, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {
+		Position = to,
+	}):Play()
+	task.delay(duration + 0.1, function()
+		bait:Destroy()
+	end)
+end
+
+local function catch(player: Player, profile: Profile, uid: any, baitId: any): (boolean, string?)
+	if type(uid) ~= "string" or type(baitId) ~= "string" then
+		return false, "Bad request"
+	end
+	local now = os.clock()
+	if now - (lastThrow[player] or 0) < GameConfig.CatchCooldown then
+		return false, nil
+	end
+
+	local wild = WildService.Get(uid)
+	if not wild or wild.Busy then
+		return false, nil
+	end
+	local bait = Baits.ById[baitId]
+	if not bait then
+		return false, "Unknown bait"
+	end
+	if (profile.Bait[baitId] or 0) <= 0 then
+		return false, `You're out of {bait.Name}. Buy more in the Shop.`
+	end
+	if not profile.Zones[wild.Zone] then
+		return false, `Unlock {Zones.ById[wild.Zone].Name} in the Shop to catch here.`
+	end
+	if #profile.Creatures >= GameConfig.MaxOwnedCreatures then
+		return false, "Your storage is full. Sell extras in the Shop."
+	end
+
+	local character = player.Character
+	local root = character and character:FindFirstChild("HumanoidRootPart") :: BasePart?
+	local body = wild.Model.PrimaryPart :: BasePart
+	if not root or (root.Position - body.Position).Magnitude > GameConfig.CatchRange then
+		return false, "Get closer to throw!"
+	end
+
+	lastThrow[player] = now
+	wild.Busy = true
+	profile.Bait[baitId] -= 1
+
+	local chance = catchChance(player, profile, baitId, wild.CreatureId)
+	local flight = 0.45
+	throwVisual(root.Position + Vector3.new(0, 1.5, 0), body.Position, bait.Color, flight)
+
+	task.delay(flight, function()
+		if WildService.Get(uid) ~= wild then
+			return
+		end
+		local success = rng:NextNumber() < chance
+		local def = Creatures.ById[wild.CreatureId]
+		if success and DataService.Get(player) == profile then
+			table.insert(profile.Creatures, wild.CreatureId)
+			profile.TotalCaught += 1
+			local isNew = not profile.Discovered[wild.CreatureId]
+			profile.Discovered[wild.CreatureId] = true
+			WildService.Remove(uid)
+			CatchResultEvent:FireClient(player, true, wild.CreatureId, chance, isNew)
+			if Rarities[def.Rarity].Order >= 5 then
+				NotifyEvent:FireAllClients(`{player.DisplayName} caught a {def.Rarity} {def.Name}!`, "rare")
+			end
+			refreshBase(player)
+		else
+			wild.Busy = false
+			WildService.Flee(uid, root.Position)
+			CatchResultEvent:FireClient(player, false, wild.CreatureId, chance, false)
+		end
+		GameService.PushState(player)
+	end)
+	return true, nil
+end
+
+---------------------------------------------------------------------
+-- Shop
+---------------------------------------------------------------------
+
+local function buyBait(player: Player, profile: Profile, baitId: any, amount: any): (boolean, string?)
+	local bait = Baits.ById[baitId]
+	if not bait or (amount ~= 1 and amount ~= 10) then
+		return false, "Bad request"
+	end
+	local cost = bait.Cost * amount
+	if profile.Cash < cost then
+		return false, `Need {Format.Cash(cost)}`
+	end
+	profile.Cash -= cost
+	profile.Bait[bait.Id] = (profile.Bait[bait.Id] or 0) + amount
+	return true, `Bought {amount} {bait.Name}`
+end
+
+local function buySlot(player: Player, profile: Profile): (boolean, string?)
+	if profile.Slots >= GameConfig.MaxBaseSlots then
+		return false, "Your base is maxed out!"
+	end
+	local cost = GameConfig.SlotCost(profile.Slots)
+	if profile.Cash < cost then
+		return false, `Need {Format.Cash(cost)}`
+	end
+	profile.Cash -= cost
+	profile.Slots += 1
+	refreshBase(player)
+	return true, "Base expanded!"
+end
+
+local function unlockZone(player: Player, profile: Profile, zoneId: any): (boolean, string?)
+	local zone = Zones.ById[zoneId]
+	if not zone then
+		return false, "Bad request"
+	end
+	if profile.Zones[zone.Id] then
+		return false, "Already unlocked"
+	end
+	-- Must unlock in order.
+	for _, other in Zones.List do
+		if other.Order < zone.Order and not profile.Zones[other.Id] then
+			return false, `Unlock {other.Name} first`
+		end
+	end
+	if profile.Cash < zone.UnlockCost then
+		return false, `Need {Format.Cash(zone.UnlockCost)}`
+	end
+	profile.Cash -= zone.UnlockCost
+	profile.Zones[zone.Id] = true
+	return true, `{zone.Name} unlocked!`
+end
+
+local function sellStorage(player: Player, profile: Profile): (boolean, string?)
+	local sorted = sortedCreatures(profile)
+	local slots = effectiveSlots(player, profile)
+	if #sorted <= slots then
+		return false, "Nothing in storage to sell"
+	end
+	local keep = {}
+	local earned = 0
+	for i, id in sorted do
+		if i <= slots then
+			table.insert(keep, id)
+		else
+			local def = Creatures.ById[id]
+			earned += (if def then def.Income else 0) * GameConfig.SellMultiplier
+		end
+	end
+	earned *= incomeMultiplier(player, profile)
+	profile.Creatures = keep
+	profile.Cash += earned
+	return true, `Sold {#sorted - slots} creatures for {Format.Cash(earned)}`
+end
+
+local function rebirth(player: Player, profile: Profile): (boolean, string?)
+	local cost = GameConfig.RebirthCost(profile.Rebirths)
+	if profile.Cash < cost then
+		return false, `Need {Format.Cash(cost)} to rebirth`
+	end
+	profile.Rebirths += 1
+	profile.Cash = GameConfig.StartingCash
+	profile.Creatures = {}
+	profile.Slots = GameConfig.BaseSlots
+	profile.Zones = { Meadow = true }
+	profile.Bait = table.clone(GameConfig.StartingBait)
+	refreshBase(player)
+	local bonus = math.floor(profile.Rebirths * GameConfig.RebirthIncomeBonus * 100)
+	return true, `Rebirth {profile.Rebirths}! Income +{bonus}% forever.`
+end
+
+local function goHome(player: Player): (boolean, string?)
+	local target = PlotService.HomeCFrame(player)
+	local character = player.Character
+	if target and character then
+		character:PivotTo(target)
+		return true, nil
+	end
+	return false, nil
+end
+
+---------------------------------------------------------------------
+-- Purchases
+---------------------------------------------------------------------
+
+local function bestBaitFor(profile: Profile): string
+	local best = Baits.List[1].Id
+	for _, zone in Zones.List do
+		if profile.Zones[zone.Id] and Baits.List[zone.Order] then
+			best = Baits.List[zone.Order].Id
+		end
+	end
+	return best
+end
+
+local function grantProduct(player: Player, productKey: string, purchaseId: string): boolean
+	local profile = DataService.Get(player)
+	if not profile then
+		return false
+	end
+	if profile.Receipts[purchaseId] then
+		return true -- already granted
+	end
+
+	if productKey == "LuckBoost" then
+		profile.LuckBoostUntil = math.max(profile.LuckBoostUntil, os.time()) + Monetization.LuckBoostSeconds
+		notify(player, "2x Luck active for 15 minutes!", "good")
+	elseif productKey == "CashPack" then
+		local amount = math.max(
+			Monetization.CashPackMinimum,
+			GameService.IncomePerSecond(player) * Monetization.CashPackSeconds
+		)
+		profile.Cash += amount
+		notify(player, `+{Format.Cash(amount)}!`, "good")
+	elseif productKey == "BaitCrate" then
+		local baitId = bestBaitFor(profile)
+		profile.Bait[baitId] = (profile.Bait[baitId] or 0) + 10
+		notify(player, `+10 {Baits.ById[baitId].Name}!`, "good")
+	else
+		return false
+	end
+
+	profile.Receipts[purchaseId] = true
+	DataService.Save(player)
+	GameService.PushState(player)
+	return true
+end
+
+---------------------------------------------------------------------
+-- Requests from the client
+---------------------------------------------------------------------
+
+local handlers: { [string]: (Player, Profile, ...any) -> (boolean, string?) } = {
+	Catch = catch,
+	BuyBait = buyBait,
+	BuySlot = buySlot,
+	UnlockZone = unlockZone,
+	SellStorage = sellStorage,
+	Rebirth = rebirth,
+	Home = function(player)
+		return goHome(player)
+	end,
+	BuyPass = function(player, _, passKey)
+		MonetizationService.PromptPass(player, passKey)
+		return true, nil
+	end,
+	BuyProduct = function(player, _, productKey)
+		MonetizationService.PromptProduct(player, productKey)
+		return true, nil
+	end,
+	GetState = function()
+		return true, nil
+	end,
+}
+
+local function rateLimited(player: Player): boolean
+	local times = requestTimes[player]
+	if not times then
+		times = {}
+		requestTimes[player] = times
+	end
+	local now = os.clock()
+	while times[1] and now - times[1] > 1 do
+		table.remove(times, 1)
+	end
+	if #times >= 15 then
+		return true
+	end
+	table.insert(times, now)
+	return false
+end
+
+local function onRequest(player: Player, action: any, ...: any): (boolean, string?)
+	if type(action) ~= "string" or rateLimited(player) then
+		return false, nil
+	end
+	local handler = handlers[action]
+	local profile = DataService.Get(player)
+	if not handler or not profile then
+		return false, nil
+	end
+	local ok, success, message = pcall(handler, player, profile, ...)
+	if not ok then
+		warn("[GameService]", action, "error:", success)
+		return false, nil
+	end
+	GameService.PushState(player)
+	return success, message
+end
+
+---------------------------------------------------------------------
+-- Lifecycle
+---------------------------------------------------------------------
+
+local function onPlayerAdded(player: Player)
+	local leaderstats = Instance.new("Folder")
+	leaderstats.Name = "leaderstats"
+	local cash = Instance.new("StringValue")
+	cash.Name = "Cash"
+	cash.Value = "$0"
+	cash.Parent = leaderstats
+	local caught = Instance.new("IntValue")
+	caught.Name = "Caught"
+	caught.Parent = leaderstats
+	leaderstats.Parent = player
+
+	MonetizationService.LoadPasses(player)
+	local profile = DataService.Load(player)
+	if not profile or not player.Parent then
+		return
+	end
+	PlotService.Assign(player)
+	refreshBase(player)
+	GameService.PushState(player)
+	notify(player, "Click or tap a creature to throw bait and catch it!", "info")
+end
+
+local function onPlayerRemoving(player: Player)
+	-- Bank any uncollected income so nothing is lost on leave.
+	local profile = DataService.Get(player)
+	if profile then
+		profile.Cash += PlotService.GetStored(player)
+	end
+	DataService.Release(player)
+	PlotService.Release(player)
+	MonetizationService.Release(player)
+	lastThrow[player] = nil
+	requestTimes[player] = nil
+end
+
+function GameService.Start()
+	PlotService.Init(function(player, amount)
+		addCash(player, amount)
+		notify(player, `+{Format.Cash(amount)}`, "cash")
+		GameService.PushState(player)
+	end)
+
+	MonetizationService.Init(grantProduct, function(player)
+		refreshBase(player)
+		GameService.PushState(player)
+	end)
+
+	Remotes.Function("Request").OnServerInvoke = onRequest
+
+	Players.PlayerAdded:Connect(onPlayerAdded)
+	Players.PlayerRemoving:Connect(onPlayerRemoving)
+	for _, player in Players:GetPlayers() do
+		task.spawn(onPlayerAdded, player)
+	end
+
+	-- Income tick.
+	task.spawn(function()
+		while true do
+			task.wait(1)
+			for _, player in Players:GetPlayers() do
+				local profile = DataService.Get(player)
+				if profile then
+					local income = GameService.IncomePerSecond(player)
+					if income > 0 then
+						if MonetizationService.Has(player, "AutoCollect") then
+							profile.Cash += income
+						else
+							PlotService.AddStored(player, income)
+						end
+					end
+					GameService.PushState(player)
+				end
+			end
+		end
+	end)
+end
+
+return GameService
