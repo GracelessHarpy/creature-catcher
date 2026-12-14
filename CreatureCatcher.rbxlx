@@ -173,6 +173,31 @@ local GameConfig = {
 	RebirthBaseCost = 1_000_000,
 
 	PlotCount = 8,
+
+	-- Raids
+	Raid = {
+		HoldSeconds = 3, -- how long to hold the Steal prompt
+		CarryTimeout = 45, -- seconds to get the creature home
+		TagDistance = 7, -- owner within this many studs stops the theft
+		ShieldAfterTheft = 180, -- victim's base is safe this long after a theft
+		LockSeconds = 45, -- how long the Lock button shields your base
+		LockCooldown = 180,
+		NewPlayerCaught = 5, -- players with fewer catches can't raid or be raided
+	},
+
+	-- Offline earnings: a share of your income while away, up to a cap.
+	OfflineRate = 0.25,
+	OfflineCapSeconds = 2 * 60 * 60,
+	OfflineMinSeconds = 5 * 60,
+
+	-- Index: permanent income bonus for discovering every creature in a zone.
+	IndexZoneBonus = 0.1,
+
+	-- Daily reward: cash = max(DailyBaseCash * streak, income * DailyIncomeSeconds), streak caps at 7.
+	DailyBaseCash = 150,
+	DailyIncomeSeconds = 300,
+	DailyBait = 5,
+	DailyLuckBoostDay = 7, -- every 7th day in a row also gives a free luck boost
 }
 
 function GameConfig.RebirthCost(rebirths: number): number
@@ -526,6 +551,10 @@ export type Profile = {
 	TotalCaught: number,
 	Discovered: { [string]: boolean },
 	Receipts: { [string]: boolean }, -- processed purchase ids
+	LastSeen: number, -- os.time() of last save, for offline earnings
+	LastDaily: number, -- day number of the last daily reward
+	Streak: number,
+	Steals: number,
 }
 
 local DataService = {}
@@ -552,6 +581,10 @@ local function newProfile(): Profile
 		TotalCaught = 0,
 		Discovered = {},
 		Receipts = {},
+		LastSeen = 0,
+		LastDaily = 0,
+		Streak = 0,
+		Steals = 0,
 	}
 end
 
@@ -644,6 +677,7 @@ function DataService.Save(player: Player): boolean
 	if not profile or not loaded[player] or not savingEnabled or not store then
 		return false
 	end
+	profile.LastSeen = os.time()
 	local activeStore = store :: DataStore
 	local ok, err = withRetries(3, function()
 		activeStore:UpdateAsync(key(player), function()
@@ -717,6 +751,7 @@ local DataService = require(script.Parent.DataService)
 local PlotService = require(script.Parent.PlotService)
 local WildService = require(script.Parent.WildService)
 local MonetizationService = require(script.Parent.MonetizationService)
+local RaidService = require(script.Parent.RaidService)
 
 type Profile = DataService.Profile
 
@@ -768,8 +803,27 @@ local function baseCreatures(player: Player, profile: Profile): { string }
 	return shown
 end
 
+-- How many zones the player has fully discovered (every creature caught at least once).
+local function zonesCompleted(profile: Profile): number
+	local count = 0
+	for _, zone in Zones.List do
+		local complete = true
+		for _, def in Creatures.ByZone[zone.Id] or {} do
+			if not profile.Discovered[def.Id] then
+				complete = false
+				break
+			end
+		end
+		if complete then
+			count += 1
+		end
+	end
+	return count
+end
+
 local function incomeMultiplier(player: Player, profile: Profile): number
 	local mult = 1 + profile.Rebirths * GameConfig.RebirthIncomeBonus
+	mult *= 1 + zonesCompleted(profile) * GameConfig.IndexZoneBonus
 	if MonetizationService.Has(player, "DoubleCash") then
 		mult *= 2
 	end
@@ -864,6 +918,11 @@ function GameService.PushState(player: Player)
 		Storage = math.max(0, #profile.Creatures - slots),
 		TotalCaught = profile.TotalCaught,
 		Discovered = profile.Discovered,
+		ZonesCompleted = zonesCompleted(profile),
+		Streak = profile.Streak,
+		ShieldLeft = RaidService.ShieldLeft(player),
+		LockCooldownLeft = RaidService.LockCooldownLeft(player),
+		Carrying = RaidService.CarryingId(player),
 	})
 	updateLeaderstats(player, profile)
 end
@@ -1138,6 +1197,9 @@ local handlers: { [string]: (Player, Profile, ...any) -> (boolean, string?) } = 
 	Home = function(player)
 		return goHome(player)
 	end,
+	LockBase = function(player)
+		return RaidService.LockBase(player)
+	end,
 	BuyPass = function(player, _, passKey)
 		MonetizationService.PromptPass(player, passKey)
 		return true, nil
@@ -1190,6 +1252,40 @@ end
 -- Lifecycle
 ---------------------------------------------------------------------
 
+-- Cash for time spent away, and the once-a-day login reward.
+local function welcomeBack(player: Player, profile: Profile)
+	local now = os.time()
+
+	if profile.LastSeen > 0 then
+		local away = math.min(now - profile.LastSeen, GameConfig.OfflineCapSeconds)
+		local earned = math.floor(away * GameService.IncomePerSecond(player) * GameConfig.OfflineRate)
+		if away >= GameConfig.OfflineMinSeconds and earned > 0 then
+			profile.Cash += earned
+			notify(player, `Your creatures earned {Format.Cash(earned)} while you were away!`, "cash")
+		end
+	end
+
+	local today = math.floor(now / 86400)
+	if today > profile.LastDaily then
+		profile.Streak = if today == profile.LastDaily + 1 then profile.Streak + 1 else 1
+		profile.LastDaily = today
+		local tier = math.min(profile.Streak, 7)
+		local cash = math.floor(
+			math.max(GameConfig.DailyBaseCash * tier, GameService.IncomePerSecond(player) * GameConfig.DailyIncomeSeconds)
+		)
+		local baitId = bestBaitFor(profile)
+		profile.Cash += cash
+		profile.Bait[baitId] = (profile.Bait[baitId] or 0) + GameConfig.DailyBait
+		local text = `Day {profile.Streak} reward: {Format.Cash(cash)} and {GameConfig.DailyBait} {Baits.ById[baitId].Name}!`
+		if profile.Streak % GameConfig.DailyLuckBoostDay == 0 then
+			profile.LuckBoostUntil = math.max(profile.LuckBoostUntil, now) + Monetization.LuckBoostSeconds
+			text ..= " Plus a free 2x Luck boost!"
+		end
+		notify(player, text, "good")
+		notify(player, "Come back tomorrow for a bigger reward.", "info")
+	end
+end
+
 local function onPlayerAdded(player: Player)
 	local leaderstats = Instance.new("Folder")
 	leaderstats.Name = "leaderstats"
@@ -1209,6 +1305,7 @@ local function onPlayerAdded(player: Player)
 	end
 	PlotService.Assign(player)
 	refreshBase(player)
+	welcomeBack(player, profile)
 	GameService.PushState(player)
 	notify(player, "Click or tap a creature to throw bait and catch it!", "info")
 end
@@ -1219,6 +1316,7 @@ local function onPlayerRemoving(player: Player)
 	if profile then
 		profile.Cash += PlotService.GetStored(player)
 	end
+	RaidService.Release(player)
 	DataService.Release(player)
 	PlotService.Release(player)
 	MonetizationService.Release(player)
@@ -1232,6 +1330,17 @@ function GameService.Start()
 		notify(player, `+{Format.Cash(amount)}`, "cash")
 		GameService.PushState(player)
 	end)
+
+	RaidService.Init({
+		Notify = notify,
+		NotifyAll = function(text, kind)
+			NotifyEvent:FireAllClients(text, kind or "info")
+		end,
+		RefreshBase = refreshBase,
+		PushState = GameService.PushState,
+	})
+	PlotService.SetRaidHandlers(RaidService.OnHomePad, RaidService.TrySteal)
+	RaidService.Start()
 
 	MonetizationService.Init(grantProduct, function(player)
 		refreshBase(player)
@@ -1403,6 +1512,7 @@ local Players = game:GetService("Players")
 local Workspace = game:GetService("Workspace")
 
 local Shared = game:GetService("ReplicatedStorage"):WaitForChild("Shared")
+local GameConfig = require(Shared.Config.GameConfig)
 local CreatureModel = require(Shared.CreatureModel)
 local Format = require(Shared.Format)
 
@@ -1412,6 +1522,8 @@ local plotOwners: { [Model]: Player } = {}
 local playerPlots: { [Player]: Model } = {}
 local stored: { [Player]: number } = {}
 local onCollect: ((Player, number) -> ())? = nil
+local onHomePad: ((Player) -> ())? = nil
+local onSteal: ((Player, Player, string) -> ())? = nil
 
 local function plotsFolder(): Folder
 	return (Workspace:WaitForChild("Map") :: Folder):WaitForChild("Plots") :: Folder
@@ -1444,12 +1556,48 @@ function PlotService.Init(collectHandler: (Player, number) -> ())
 					return
 				end
 				debounce[player] = true
+				if onHomePad then
+					onHomePad(player)
+				end
 				PlotService.Collect(player)
 				task.delay(0.5, function()
 					debounce[player] = nil
 				end)
 			end)
 		end
+	end
+end
+
+-- homePad: owner stepped on their own pad. steal: (thief, owner, creatureId).
+function PlotService.SetRaidHandlers(homePad: (Player) -> (), steal: (Player, Player, string) -> ())
+	onHomePad = homePad
+	onSteal = steal
+end
+
+-- Shows or hides the glowing shield over a player's base.
+function PlotService.SetShield(player: Player, on: boolean)
+	local plot = playerPlots[player]
+	local base = plot and plot:FindFirstChild("Base")
+	if not plot or not base or not base:IsA("BasePart") then
+		return
+	end
+	local shield = plot:FindFirstChild("Shield")
+	if on and not shield then
+		local part = Instance.new("Part")
+		part.Name = "Shield"
+		part.Anchored = true
+		part.CanCollide = false
+		part.CanQuery = false
+		part.CanTouch = false
+		part.CastShadow = false
+		part.Material = Enum.Material.ForceField
+		part.Color = Color3.fromRGB(90, 170, 255)
+		part.Transparency = 0.3
+		part.Size = Vector3.new(base.Size.X, 24, base.Size.Z)
+		part.CFrame = base.CFrame * CFrame.new(0, 12, 0)
+		part.Parent = plot
+	elseif not on and shield then
+		shield:Destroy()
 	end
 end
 
@@ -1473,6 +1621,10 @@ function PlotService.Release(player: Player)
 		local display = plot:FindFirstChild("Display")
 		if display then
 			display:Destroy()
+		end
+		local shield = plot:FindFirstChild("Shield")
+		if shield then
+			shield:Destroy()
 		end
 		setSign(plot:FindFirstChild("Base") :: BasePart?, "Empty Plot")
 		setSign(plot:FindFirstChild("CollectPad") :: BasePart?, "Collect $0")
@@ -1535,6 +1687,22 @@ function PlotService.Render(player: Player, creatureIds: { string }, slots: numb
 			local body = model.PrimaryPart :: BasePart
 			-- Face the collect pad side so players see the eyes.
 			model:PivotTo(pedestal.CFrame * CFrame.new(0, 0.6 + body.Size.Y / 2, 0) * CFrame.Angles(0, math.pi, 0))
+
+			local prompt = Instance.new("ProximityPrompt")
+			prompt.Name = "StealPrompt"
+			prompt.ActionText = "Steal"
+			prompt.ObjectText = model.Name
+			prompt.HoldDuration = GameConfig.Raid.HoldSeconds
+			prompt.MaxActivationDistance = 10
+			prompt.RequiresLineOfSight = false
+			prompt:SetAttribute("OwnerUserId", player.UserId)
+			prompt.Triggered:Connect(function(thief)
+				if onSteal and thief ~= player then
+					onSteal(thief, player, id)
+				end
+			end)
+			prompt.Parent = body
+
 			model.Parent = display
 		end
 	end
@@ -1576,6 +1744,288 @@ return PlotService
           </Properties>
         </Item>
         <Item class="ModuleScript" referent="19">
+          <Properties>
+            <string name="Name">RaidService</string>
+            <string name="Source"><![CDATA[--!strict
+-- Raids: steal a creature from another player's base and carry it home.
+-- The owner can stop the thief by tagging them (getting close), and bases get
+-- a shield after a theft or when the owner locks their base.
+
+local Players = game:GetService("Players")
+
+local Shared = game:GetService("ReplicatedStorage"):WaitForChild("Shared")
+local GameConfig = require(Shared.Config.GameConfig)
+local Creatures = require(Shared.Config.Creatures)
+local Rarities = require(Shared.Config.Rarities)
+local CreatureModel = require(Shared.CreatureModel)
+
+local DataService = require(script.Parent.DataService)
+local PlotService = require(script.Parent.PlotService)
+
+export type Deps = {
+	Notify: (Player, string, string?) -> (),
+	NotifyAll: (string, string?) -> (),
+	RefreshBase: (Player) -> (),
+	PushState: (Player) -> (),
+}
+
+type Carry = {
+	Victim: Player,
+	CreatureId: string,
+	Started: number,
+	Visual: Model?,
+}
+
+local RaidService = {}
+
+local Raid = GameConfig.Raid
+local deps: Deps
+local carrying: { [Player]: Carry } = {}
+local shieldUntil: { [Player]: number } = {}
+local lockReadyAt: { [Player]: number } = {}
+local shieldShown: { [Player]: boolean } = {}
+
+local function rootOf(player: Player): BasePart?
+	local character = player.Character
+	local root = character and character:FindFirstChild("HumanoidRootPart")
+	if root and root:IsA("BasePart") then
+		return root
+	end
+	return nil
+end
+
+local function isAlive(player: Player): boolean
+	local character = player.Character
+	local humanoid = character and character:FindFirstChildOfClass("Humanoid")
+	return humanoid ~= nil and humanoid.Health > 0
+end
+
+local function attachVisual(thief: Player, creatureId: string): Model?
+	local character = thief.Character
+	local head = character and character:FindFirstChild("Head")
+	if not character or not head or not head:IsA("BasePart") then
+		return nil
+	end
+	local model = CreatureModel.Build(creatureId, false)
+	model.Name = "CarriedCreature"
+	local body = model.PrimaryPart :: BasePart
+	model:PivotTo(head.CFrame * CFrame.new(0, 1.5 + body.Size.Y / 2, 0))
+	for _, d in model:GetDescendants() do
+		if d:IsA("BasePart") then
+			d.Anchored = false
+			d.Massless = true
+			d.CanCollide = false
+			d.CanQuery = false
+			d.CanTouch = false
+		end
+	end
+	local weld = Instance.new("WeldConstraint")
+	weld.Part0 = head
+	weld.Part1 = body
+	weld.Parent = body
+	model.Parent = character
+	return model
+end
+
+local function endCarry(thief: Player)
+	local carry = carrying[thief]
+	if not carry then
+		return
+	end
+	carrying[thief] = nil
+	if carry.Visual then
+		carry.Visual:Destroy()
+	end
+end
+
+local function fail(thief: Player, thiefMessage: string, victimMessage: string?)
+	local carry = carrying[thief]
+	if not carry then
+		return
+	end
+	local victim = carry.Victim
+	endCarry(thief)
+	if thief.Parent then
+		deps.Notify(thief, thiefMessage, "bad")
+		deps.PushState(thief)
+	end
+	if victimMessage and victim.Parent then
+		deps.Notify(victim, victimMessage, "good")
+	end
+end
+
+function RaidService.ShieldLeft(player: Player): number
+	return math.max(0, (shieldUntil[player] or 0) - os.clock())
+end
+
+function RaidService.LockCooldownLeft(player: Player): number
+	return math.max(0, (lockReadyAt[player] or 0) - os.clock())
+end
+
+function RaidService.CarryingId(player: Player): string?
+	local carry = carrying[player]
+	return if carry then carry.CreatureId else nil
+end
+
+local function addShield(player: Player, seconds: number)
+	shieldUntil[player] = math.max(shieldUntil[player] or 0, os.clock() + seconds)
+end
+
+-- Called when a thief finishes holding the Steal prompt on a base creature.
+function RaidService.TrySteal(thief: Player, victim: Player, creatureId: string)
+	if thief == victim or not victim.Parent then
+		return
+	end
+	local thiefProfile = DataService.Get(thief)
+	local victimProfile = DataService.Get(victim)
+	local def = Creatures.ById[creatureId]
+	if not thiefProfile or not victimProfile or not def or not isAlive(thief) then
+		return
+	end
+	if carrying[thief] then
+		deps.Notify(thief, "You're already carrying a creature! Get it home first.", "bad")
+		return
+	end
+	if victimProfile.TotalCaught < Raid.NewPlayerCaught then
+		deps.Notify(thief, `{victim.DisplayName} is new and can't be raided yet.`, "bad")
+		return
+	end
+	if thiefProfile.TotalCaught < Raid.NewPlayerCaught then
+		deps.Notify(thief, `Catch {Raid.NewPlayerCaught} creatures before you can raid.`, "bad")
+		return
+	end
+	local shield = RaidService.ShieldLeft(victim)
+	if shield > 0 then
+		deps.Notify(thief, `This base is shielded for {math.ceil(shield)}s.`, "bad")
+		return
+	end
+	for _, carry in carrying do
+		if carry.Victim == victim then
+			deps.Notify(thief, "Someone is already raiding this base.", "bad")
+			return
+		end
+	end
+	if #thiefProfile.Creatures >= GameConfig.MaxOwnedCreatures then
+		deps.Notify(thief, "Your storage is full. Sell extras in the Shop.", "bad")
+		return
+	end
+	if not table.find(victimProfile.Creatures, creatureId) then
+		return
+	end
+
+	carrying[thief] = {
+		Victim = victim,
+		CreatureId = creatureId,
+		Started = os.clock(),
+		Visual = attachVisual(thief, creatureId),
+	}
+	deps.Notify(thief, `You grabbed {def.Name}! Run to your base pad before {victim.DisplayName} tags you!`, "rare")
+	deps.Notify(victim, `{thief.DisplayName} is stealing your {def.Name}! Tag them to stop it!`, "bad")
+	deps.PushState(thief)
+end
+
+-- Called when a player steps on their own collect pad.
+function RaidService.OnHomePad(thief: Player)
+	local carry = carrying[thief]
+	if not carry then
+		return
+	end
+	local victim = carry.Victim
+	local thiefProfile = DataService.Get(thief)
+	local victimProfile = DataService.Get(victim)
+	local def = Creatures.ById[carry.CreatureId]
+	local index = victimProfile and table.find(victimProfile.Creatures, carry.CreatureId)
+	if not thiefProfile or not victimProfile or not index then
+		fail(thief, "The creature slipped away.", nil)
+		return
+	end
+
+	endCarry(thief)
+	table.remove(victimProfile.Creatures, index)
+	table.insert(thiefProfile.Creatures, carry.CreatureId)
+	thiefProfile.Discovered[carry.CreatureId] = true
+	thiefProfile.Steals += 1
+	addShield(victim, Raid.ShieldAfterTheft)
+
+	deps.RefreshBase(thief)
+	deps.RefreshBase(victim)
+	deps.Notify(thief, `You stole {def.Name}!`, "good")
+	deps.Notify(victim, `{thief.DisplayName} stole your {def.Name}. Your base is shielded for a while.`, "bad")
+	if Rarities[def.Rarity].Order >= 5 then
+		deps.NotifyAll(`{thief.DisplayName} stole a {def.Rarity} {def.Name} from {victim.DisplayName}!`, "rare")
+	end
+	deps.PushState(thief)
+	deps.PushState(victim)
+end
+
+function RaidService.LockBase(player: Player): (boolean, string?)
+	local cooldown = RaidService.LockCooldownLeft(player)
+	if cooldown > 0 then
+		return false, `Lock recharging: {math.ceil(cooldown)}s`
+	end
+	addShield(player, Raid.LockSeconds)
+	lockReadyAt[player] = os.clock() + Raid.LockCooldown
+	return true, `Base locked for {Raid.LockSeconds}s!`
+end
+
+function RaidService.Release(player: Player)
+	endCarry(player)
+	for thief, carry in carrying do
+		if carry.Victim == player then
+			fail(thief, `{player.DisplayName} left, so the creature escaped.`, nil)
+		end
+	end
+	shieldUntil[player] = nil
+	lockReadyAt[player] = nil
+	shieldShown[player] = nil
+	PlotService.SetShield(player, false)
+end
+
+function RaidService.Init(dependencies: Deps)
+	deps = dependencies
+end
+
+function RaidService.Start()
+	task.spawn(function()
+		while true do
+			task.wait(0.2)
+			local now = os.clock()
+			for thief, carry in carrying do
+				local victim = carry.Victim
+				local thiefRoot = rootOf(thief)
+				local victimRoot = rootOf(victim)
+				if not thiefRoot or not isAlive(thief) then
+					fail(thief, "You dropped the creature!", "Your creature is safe!")
+				elseif now - carry.Started > Raid.CarryTimeout then
+					fail(thief, "Too slow! The creature ran home.", "Your creature ran back home!")
+				elseif
+					victimRoot
+					and isAlive(victim)
+					and (victimRoot.Position - thiefRoot.Position).Magnitude <= Raid.TagDistance
+				then
+					fail(
+						thief,
+						`{victim.DisplayName} tagged you! The creature went home.`,
+						`You stopped {thief.DisplayName}!`
+					)
+				end
+			end
+			for _, player in Players:GetPlayers() do
+				local shielded = RaidService.ShieldLeft(player) > 0
+				if (shieldShown[player] or false) ~= shielded then
+					shieldShown[player] = shielded
+					PlotService.SetShield(player, shielded)
+				end
+			end
+		end
+	end)
+end
+
+return RaidService
+]]></string>
+          </Properties>
+        </Item>
+        <Item class="ModuleScript" referent="20">
           <Properties>
             <string name="Name">WildService</string>
             <string name="Source"><![CDATA[--!strict
@@ -1773,7 +2223,7 @@ return WildService
 ]]></string>
           </Properties>
         </Item>
-        <Item class="ModuleScript" referent="20">
+        <Item class="ModuleScript" referent="21">
           <Properties>
             <string name="Name">WorldBuilder</string>
             <string name="Source"><![CDATA[--!strict
@@ -1940,15 +2390,15 @@ return WorldBuilder
       </Item>
     </Item>
   </Item>
-  <Item class="StarterPlayer" referent="21">
+  <Item class="StarterPlayer" referent="22">
     <Properties>
       <string name="Name">StarterPlayer</string>
     </Properties>
-    <Item class="StarterPlayerScripts" referent="22">
+    <Item class="StarterPlayerScripts" referent="23">
       <Properties>
         <string name="Name">StarterPlayerScripts</string>
       </Properties>
-      <Item class="LocalScript" referent="23">
+      <Item class="LocalScript" referent="24">
         <Properties>
           <string name="Name">Client</string>
           <string name="Source"><![CDATA[--!strict
@@ -1956,6 +2406,7 @@ return WorldBuilder
 
 local CollectionService = game:GetService("CollectionService")
 local Players = game:GetService("Players")
+local ProximityPromptService = game:GetService("ProximityPromptService")
 local UserInputService = game:GetService("UserInputService")
 local Workspace = game:GetService("Workspace")
 
@@ -2052,6 +2503,13 @@ UserInputService.TouchTapInWorld:Connect(function(position, processed)
 	end
 end)
 
+-- You can't steal from yourself, so hide the Steal prompt on your own creatures.
+ProximityPromptService.PromptShown:Connect(function(prompt)
+	if prompt.Name == "StealPrompt" and prompt:GetAttribute("OwnerUserId") == player.UserId then
+		prompt.Enabled = false
+	end
+end)
+
 ---------------------------------------------------------------------
 -- Hover: highlight a creature and show your catch chance (desktop).
 ---------------------------------------------------------------------
@@ -2109,7 +2567,7 @@ UserInputService.InputChanged:Connect(function(input)
 end)
 ]]></string>
         </Properties>
-        <Item class="ModuleScript" referent="24">
+        <Item class="ModuleScript" referent="25">
           <Properties>
             <string name="Name">UI</string>
             <string name="Source"><![CDATA[--!strict
@@ -2152,6 +2610,8 @@ local baitBar: Frame
 local toastHolder: Frame
 local shopPanel: ScrollingFrame
 local storePanel: ScrollingFrame
+local indexPanel: ScrollingFrame
+local carryLabel: TextLabel
 local refreshers: { () -> () } = {}
 
 ---------------------------------------------------------------------
@@ -2266,7 +2726,7 @@ local function section(parent: Instance, order: number, title: string)
 end
 
 local function openOnly(target: GuiObject)
-	for _, p in { shopPanel, storePanel } do
+	for _, p in { shopPanel, storePanel, indexPanel } do
 		if p ~= target then
 			p.Visible = false
 		end
@@ -2350,20 +2810,49 @@ local function buildHud()
 
 	local side = Instance.new("Frame")
 	side.BackgroundTransparency = 1
-	side.Size = UDim2.new(0, 110, 0, 190)
-	side.Position = UDim2.new(0, 10, 0.5, -95)
+	side.Size = UDim2.new(0, 110, 0, 5 * 54)
+	side.Position = UDim2.new(0, 10, 0.5, -(5 * 54) / 2)
 	side.Parent = gui
 	local layout = Instance.new("UIListLayout")
 	layout.Padding = UDim.new(0, 8)
 	layout.Parent = side
-	button(side, "Shop", UDim2.new(1, 0, 0, 52), COLORS.Good, function()
+	button(side, "Shop", UDim2.new(1, 0, 0, 46), COLORS.Good, function()
 		openOnly(shopPanel)
 	end)
-	button(side, "Store", UDim2.new(1, 0, 0, 52), COLORS.Gold, function()
+	button(side, "Store", UDim2.new(1, 0, 0, 46), COLORS.Gold, function()
 		openOnly(storePanel)
 	end)
-	button(side, "Base", UDim2.new(1, 0, 0, 52), COLORS.Button, function()
+	button(side, "Index", UDim2.new(1, 0, 0, 46), Color3.fromRGB(180, 90, 255), function()
+		openOnly(indexPanel)
+	end)
+	button(side, "Base", UDim2.new(1, 0, 0, 46), COLORS.Button, function()
 		request("Home")
+	end)
+	local lockButton = button(side, "Lock Base", UDim2.new(1, 0, 0, 46), Color3.fromRGB(60, 150, 220), function()
+		request("LockBase")
+	end)
+	table.insert(refreshers, function()
+		if state.ShieldLeft > 0 then
+			lockButton.Text = `Shield {math.ceil(state.ShieldLeft)}s`
+			lockButton.BackgroundColor3 = COLORS.Good
+		elseif state.LockCooldownLeft > 0 then
+			lockButton.Text = `Lock in {math.ceil(state.LockCooldownLeft)}s`
+			lockButton.BackgroundColor3 = COLORS.Muted
+		else
+			lockButton.Text = "Lock Base"
+			lockButton.BackgroundColor3 = Color3.fromRGB(60, 150, 220)
+		end
+	end)
+
+	carryLabel = label(gui, "", UDim2.fromScale(0.6, 0.06), UDim2.fromScale(0.2, 0.2), COLORS.Gold)
+	carryLabel.TextStrokeTransparency = 0
+	carryLabel.Visible = false
+	table.insert(refreshers, function()
+		local def = state.Carrying and Creatures.ById[state.Carrying]
+		carryLabel.Visible = def ~= nil
+		if def then
+			carryLabel.Text = `Carrying {def.Name}! Run to your base pad!`
+		end
 	end)
 
 	toastHolder = Instance.new("Frame")
@@ -2513,6 +3002,51 @@ local function buildStore()
 	end)
 end
 
+local function buildIndex()
+	indexPanel = panel("Index")
+	local order = 1
+
+	local summary = label(indexPanel, "", UDim2.new(0.94, 0, 0, 30), nil, COLORS.Text)
+	summary.LayoutOrder = order
+	local bonus = label(indexPanel, "", UDim2.new(0.94, 0, 0, 24), nil, COLORS.Good)
+	order += 1
+	bonus.LayoutOrder = order
+	table.insert(refreshers, function()
+		local found = 0
+		for _ in state.Discovered do
+			found += 1
+		end
+		summary.Text = `Discovered {found} / {#Creatures.List}`
+		bonus.Text = `Finish a zone for +10% income forever. Zones finished: {state.ZonesCompleted}`
+	end)
+
+	for _, zone in Zones.List do
+		order += 1
+		section(indexPanel, order, zone.Name)
+		for _, def in Creatures.ByZone[zone.Id] do
+			order += 1
+			local rarity = Rarities[def.Rarity]
+			local frame = Instance.new("Frame")
+			frame.Size = UDim2.new(0.94, 0, 0, 36)
+			frame.BackgroundColor3 = Color3.fromRGB(45, 48, 65)
+			frame.LayoutOrder = order
+			frame.Parent = indexPanel
+			corner(frame, 8)
+			local nameLabel = label(frame, "", UDim2.new(0.5, -8, 0.8, 0), UDim2.new(0, 8, 0.1, 0))
+			nameLabel.TextXAlignment = Enum.TextXAlignment.Left
+			local rarityLabel = label(frame, rarity.Name, UDim2.new(0.25, 0, 0.7, 0), UDim2.new(0.5, 0, 0.15, 0), rarity.Color)
+			local incomeLabelRow = label(frame, "", UDim2.new(0.23, 0, 0.7, 0), UDim2.new(0.76, 0, 0.15, 0), COLORS.Good)
+			table.insert(refreshers, function()
+				local known = state.Discovered[def.Id] == true
+				nameLabel.Text = if known then def.Name else "???"
+				nameLabel.TextColor3 = if known then COLORS.Text else COLORS.Muted
+				incomeLabelRow.Text = if known then `{Format.Cash(def.Income)}/s` else ""
+				rarityLabel.TextTransparency = if known then 0 else 0.4
+			end)
+		end
+	end
+end
+
 ---------------------------------------------------------------------
 -- Public
 ---------------------------------------------------------------------
@@ -2527,6 +3061,7 @@ function UI.Init(requestFn: (string, ...any) -> ())
 	buildHud()
 	buildShop()
 	buildStore()
+	buildIndex()
 end
 
 function UI.SelectedBait(): string

@@ -38,6 +38,8 @@ local baitBar: Frame
 local toastHolder: Frame
 local shopPanel: ScrollingFrame
 local storePanel: ScrollingFrame
+local indexPanel: ScrollingFrame
+local carryLabel: TextLabel
 local refreshers: { () -> () } = {}
 
 ---------------------------------------------------------------------
@@ -152,7 +154,7 @@ local function section(parent: Instance, order: number, title: string)
 end
 
 local function openOnly(target: GuiObject)
-	for _, p in { shopPanel, storePanel } do
+	for _, p in { shopPanel, storePanel, indexPanel } do
 		if p ~= target then
 			p.Visible = false
 		end
@@ -236,20 +238,49 @@ local function buildHud()
 
 	local side = Instance.new("Frame")
 	side.BackgroundTransparency = 1
-	side.Size = UDim2.new(0, 110, 0, 190)
-	side.Position = UDim2.new(0, 10, 0.5, -95)
+	side.Size = UDim2.new(0, 110, 0, 5 * 54)
+	side.Position = UDim2.new(0, 10, 0.5, -(5 * 54) / 2)
 	side.Parent = gui
 	local layout = Instance.new("UIListLayout")
 	layout.Padding = UDim.new(0, 8)
 	layout.Parent = side
-	button(side, "Shop", UDim2.new(1, 0, 0, 52), COLORS.Good, function()
+	button(side, "Shop", UDim2.new(1, 0, 0, 46), COLORS.Good, function()
 		openOnly(shopPanel)
 	end)
-	button(side, "Store", UDim2.new(1, 0, 0, 52), COLORS.Gold, function()
+	button(side, "Store", UDim2.new(1, 0, 0, 46), COLORS.Gold, function()
 		openOnly(storePanel)
 	end)
-	button(side, "Base", UDim2.new(1, 0, 0, 52), COLORS.Button, function()
+	button(side, "Index", UDim2.new(1, 0, 0, 46), Color3.fromRGB(180, 90, 255), function()
+		openOnly(indexPanel)
+	end)
+	button(side, "Base", UDim2.new(1, 0, 0, 46), COLORS.Button, function()
 		request("Home")
+	end)
+	local lockButton = button(side, "Lock Base", UDim2.new(1, 0, 0, 46), Color3.fromRGB(60, 150, 220), function()
+		request("LockBase")
+	end)
+	table.insert(refreshers, function()
+		if state.ShieldLeft > 0 then
+			lockButton.Text = `Shield {math.ceil(state.ShieldLeft)}s`
+			lockButton.BackgroundColor3 = COLORS.Good
+		elseif state.LockCooldownLeft > 0 then
+			lockButton.Text = `Lock in {math.ceil(state.LockCooldownLeft)}s`
+			lockButton.BackgroundColor3 = COLORS.Muted
+		else
+			lockButton.Text = "Lock Base"
+			lockButton.BackgroundColor3 = Color3.fromRGB(60, 150, 220)
+		end
+	end)
+
+	carryLabel = label(gui, "", UDim2.fromScale(0.6, 0.06), UDim2.fromScale(0.2, 0.2), COLORS.Gold)
+	carryLabel.TextStrokeTransparency = 0
+	carryLabel.Visible = false
+	table.insert(refreshers, function()
+		local def = state.Carrying and Creatures.ById[state.Carrying]
+		carryLabel.Visible = def ~= nil
+		if def then
+			carryLabel.Text = `Carrying {def.Name}! Run to your base pad!`
+		end
 	end)
 
 	toastHolder = Instance.new("Frame")
@@ -399,6 +430,51 @@ local function buildStore()
 	end)
 end
 
+local function buildIndex()
+	indexPanel = panel("Index")
+	local order = 1
+
+	local summary = label(indexPanel, "", UDim2.new(0.94, 0, 0, 30), nil, COLORS.Text)
+	summary.LayoutOrder = order
+	local bonus = label(indexPanel, "", UDim2.new(0.94, 0, 0, 24), nil, COLORS.Good)
+	order += 1
+	bonus.LayoutOrder = order
+	table.insert(refreshers, function()
+		local found = 0
+		for _ in state.Discovered do
+			found += 1
+		end
+		summary.Text = `Discovered {found} / {#Creatures.List}`
+		bonus.Text = `Finish a zone for +10% income forever. Zones finished: {state.ZonesCompleted}`
+	end)
+
+	for _, zone in Zones.List do
+		order += 1
+		section(indexPanel, order, zone.Name)
+		for _, def in Creatures.ByZone[zone.Id] do
+			order += 1
+			local rarity = Rarities[def.Rarity]
+			local frame = Instance.new("Frame")
+			frame.Size = UDim2.new(0.94, 0, 0, 36)
+			frame.BackgroundColor3 = Color3.fromRGB(45, 48, 65)
+			frame.LayoutOrder = order
+			frame.Parent = indexPanel
+			corner(frame, 8)
+			local nameLabel = label(frame, "", UDim2.new(0.5, -8, 0.8, 0), UDim2.new(0, 8, 0.1, 0))
+			nameLabel.TextXAlignment = Enum.TextXAlignment.Left
+			local rarityLabel = label(frame, rarity.Name, UDim2.new(0.25, 0, 0.7, 0), UDim2.new(0.5, 0, 0.15, 0), rarity.Color)
+			local incomeLabelRow = label(frame, "", UDim2.new(0.23, 0, 0.7, 0), UDim2.new(0.76, 0, 0.15, 0), COLORS.Good)
+			table.insert(refreshers, function()
+				local known = state.Discovered[def.Id] == true
+				nameLabel.Text = if known then def.Name else "???"
+				nameLabel.TextColor3 = if known then COLORS.Text else COLORS.Muted
+				incomeLabelRow.Text = if known then `{Format.Cash(def.Income)}/s` else ""
+				rarityLabel.TextTransparency = if known then 0 else 0.4
+			end)
+		end
+	end
+end
+
 ---------------------------------------------------------------------
 -- Public
 ---------------------------------------------------------------------
@@ -413,6 +489,7 @@ function UI.Init(requestFn: (string, ...any) -> ())
 	buildHud()
 	buildShop()
 	buildStore()
+	buildIndex()
 end
 
 function UI.SelectedBait(): string

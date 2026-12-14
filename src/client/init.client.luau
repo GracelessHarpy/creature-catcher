@@ -3,6 +3,7 @@
 
 local CollectionService = game:GetService("CollectionService")
 local Players = game:GetService("Players")
+local ProximityPromptService = game:GetService("ProximityPromptService")
 local UserInputService = game:GetService("UserInputService")
 local Workspace = game:GetService("Workspace")
 
@@ -96,6 +97,13 @@ end)
 UserInputService.TouchTapInWorld:Connect(function(position, processed)
 	if not processed then
 		tryCatch(position, true)
+	end
+end)
+
+-- You can't steal from yourself, so hide the Steal prompt on your own creatures.
+ProximityPromptService.PromptShown:Connect(function(prompt)
+	if prompt.Name == "StealPrompt" and prompt:GetAttribute("OwnerUserId") == player.UserId then
+		prompt.Enabled = false
 	end
 end)
 

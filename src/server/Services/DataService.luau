@@ -21,6 +21,10 @@ export type Profile = {
 	TotalCaught: number,
 	Discovered: { [string]: boolean },
 	Receipts: { [string]: boolean }, -- processed purchase ids
+	LastSeen: number, -- os.time() of last save, for offline earnings
+	LastDaily: number, -- day number of the last daily reward
+	Streak: number,
+	Steals: number,
 }
 
 local DataService = {}
@@ -47,6 +51,10 @@ local function newProfile(): Profile
 		TotalCaught = 0,
 		Discovered = {},
 		Receipts = {},
+		LastSeen = 0,
+		LastDaily = 0,
+		Streak = 0,
+		Steals = 0,
 	}
 end
 
@@ -139,6 +147,7 @@ function DataService.Save(player: Player): boolean
 	if not profile or not loaded[player] or not savingEnabled or not store then
 		return false
 	end
+	profile.LastSeen = os.time()
 	local activeStore = store :: DataStore
 	local ok, err = withRetries(3, function()
 		activeStore:UpdateAsync(key(player), function()

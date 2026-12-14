@@ -19,6 +19,7 @@ local DataService = require(script.Parent.DataService)
 local PlotService = require(script.Parent.PlotService)
 local WildService = require(script.Parent.WildService)
 local MonetizationService = require(script.Parent.MonetizationService)
+local RaidService = require(script.Parent.RaidService)
 
 type Profile = DataService.Profile
 
@@ -70,8 +71,27 @@ local function baseCreatures(player: Player, profile: Profile): { string }
 	return shown
 end
 
+-- How many zones the player has fully discovered (every creature caught at least once).
+local function zonesCompleted(profile: Profile): number
+	local count = 0
+	for _, zone in Zones.List do
+		local complete = true
+		for _, def in Creatures.ByZone[zone.Id] or {} do
+			if not profile.Discovered[def.Id] then
+				complete = false
+				break
+			end
+		end
+		if complete then
+			count += 1
+		end
+	end
+	return count
+end
+
 local function incomeMultiplier(player: Player, profile: Profile): number
 	local mult = 1 + profile.Rebirths * GameConfig.RebirthIncomeBonus
+	mult *= 1 + zonesCompleted(profile) * GameConfig.IndexZoneBonus
 	if MonetizationService.Has(player, "DoubleCash") then
 		mult *= 2
 	end
@@ -166,6 +186,11 @@ function GameService.PushState(player: Player)
 		Storage = math.max(0, #profile.Creatures - slots),
 		TotalCaught = profile.TotalCaught,
 		Discovered = profile.Discovered,
+		ZonesCompleted = zonesCompleted(profile),
+		Streak = profile.Streak,
+		ShieldLeft = RaidService.ShieldLeft(player),
+		LockCooldownLeft = RaidService.LockCooldownLeft(player),
+		Carrying = RaidService.CarryingId(player),
 	})
 	updateLeaderstats(player, profile)
 end
@@ -440,6 +465,9 @@ local handlers: { [string]: (Player, Profile, ...any) -> (boolean, string?) } = 
 	Home = function(player)
 		return goHome(player)
 	end,
+	LockBase = function(player)
+		return RaidService.LockBase(player)
+	end,
 	BuyPass = function(player, _, passKey)
 		MonetizationService.PromptPass(player, passKey)
 		return true, nil
@@ -492,6 +520,40 @@ end
 -- Lifecycle
 ---------------------------------------------------------------------
 
+-- Cash for time spent away, and the once-a-day login reward.
+local function welcomeBack(player: Player, profile: Profile)
+	local now = os.time()
+
+	if profile.LastSeen > 0 then
+		local away = math.min(now - profile.LastSeen, GameConfig.OfflineCapSeconds)
+		local earned = math.floor(away * GameService.IncomePerSecond(player) * GameConfig.OfflineRate)
+		if away >= GameConfig.OfflineMinSeconds and earned > 0 then
+			profile.Cash += earned
+			notify(player, `Your creatures earned {Format.Cash(earned)} while you were away!`, "cash")
+		end
+	end
+
+	local today = math.floor(now / 86400)
+	if today > profile.LastDaily then
+		profile.Streak = if today == profile.LastDaily + 1 then profile.Streak + 1 else 1
+		profile.LastDaily = today
+		local tier = math.min(profile.Streak, 7)
+		local cash = math.floor(
+			math.max(GameConfig.DailyBaseCash * tier, GameService.IncomePerSecond(player) * GameConfig.DailyIncomeSeconds)
+		)
+		local baitId = bestBaitFor(profile)
+		profile.Cash += cash
+		profile.Bait[baitId] = (profile.Bait[baitId] or 0) + GameConfig.DailyBait
+		local text = `Day {profile.Streak} reward: {Format.Cash(cash)} and {GameConfig.DailyBait} {Baits.ById[baitId].Name}!`
+		if profile.Streak % GameConfig.DailyLuckBoostDay == 0 then
+			profile.LuckBoostUntil = math.max(profile.LuckBoostUntil, now) + Monetization.LuckBoostSeconds
+			text ..= " Plus a free 2x Luck boost!"
+		end
+		notify(player, text, "good")
+		notify(player, "Come back tomorrow for a bigger reward.", "info")
+	end
+end
+
 local function onPlayerAdded(player: Player)
 	local leaderstats = Instance.new("Folder")
 	leaderstats.Name = "leaderstats"
@@ -511,6 +573,7 @@ local function onPlayerAdded(player: Player)
 	end
 	PlotService.Assign(player)
 	refreshBase(player)
+	welcomeBack(player, profile)
 	GameService.PushState(player)
 	notify(player, "Click or tap a creature to throw bait and catch it!", "info")
 end
@@ -521,6 +584,7 @@ local function onPlayerRemoving(player: Player)
 	if profile then
 		profile.Cash += PlotService.GetStored(player)
 	end
+	RaidService.Release(player)
 	DataService.Release(player)
 	PlotService.Release(player)
 	MonetizationService.Release(player)
@@ -534,6 +598,17 @@ function GameService.Start()
 		notify(player, `+{Format.Cash(amount)}`, "cash")
 		GameService.PushState(player)
 	end)
+
+	RaidService.Init({
+		Notify = notify,
+		NotifyAll = function(text, kind)
+			NotifyEvent:FireAllClients(text, kind or "info")
+		end,
+		RefreshBase = refreshBase,
+		PushState = GameService.PushState,
+	})
+	PlotService.SetRaidHandlers(RaidService.OnHomePad, RaidService.TrySteal)
+	RaidService.Start()
 
 	MonetizationService.Init(grantProduct, function(player)
 		refreshBase(player)

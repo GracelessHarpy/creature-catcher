@@ -45,8 +45,19 @@ Progress won't save in Studio until step 2 below is done. That's normal.
 
 Built with [Rojo](https://rojo.space). To rebuild the place file: `rojo build default.project.json -o CreatureCatcher.rbxlx`.
 
-## Not in this first version (planned next)
+## Features
 
-- Raids: stealing rare creatures from other players' bases
+- Catch wild creatures with bait across 4 zones (28 creatures, 6 rarities)
+- Base that earns cash every second, with upgrades, zone unlocks and rebirths
+- **Raids:** hold "Steal" on a creature in another player's base, then run it to your own pad.
+  The owner can tag you to stop it. Bases get a shield after a theft, and the Lock button gives a short shield.
+- **Daily rewards** with a streak, and **offline earnings** (25% of income, up to 2 hours)
+- **Index:** discover every creature in a zone for +10% income forever
+- Saving, game passes and boosts
+
+To test raids in Studio, use **Test > Start** with 2 players.
+
+## Planned next
+
 - Real creature models and sounds (creatures are simple shapes for now)
-- Daily rewards, limited-time event creatures, index/collection book
+- Limited-time event creatures, friend boosts, a tutorial arrow for new players
