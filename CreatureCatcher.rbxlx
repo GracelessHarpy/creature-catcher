@@ -307,6 +307,70 @@ return GameConfig
         </Item>
         <Item class="ModuleScript" referent="6">
           <Properties>
+            <string name="Name">Looks</string>
+            <string name="Source"><![CDATA[--!strict
+-- Body features for each creature, built from simple parts in CreatureModel.
+-- Any creature not listed here just gets feet and cheeks.
+--   Ears:  "Round" | "Pointy" | "Long"
+--   Tail:  "Stub" | "Long"
+--   Top:   "Leaf" | "Cap" | "Petals" | "Mane" | "Antenna"
+--   Wings, Horns, Spikes: true to add them
+--   NoFeet: true for creatures that shouldn't have feet
+
+export type Look = {
+	Ears: string?,
+	Tail: string?,
+	Top: string?,
+	Wings: boolean?,
+	Horns: boolean?,
+	Spikes: boolean?,
+	NoFeet: boolean?,
+}
+
+local Looks: { [string]: Look } = {
+	-- Sunny Meadow
+	Puffbun = { Ears = "Long", Tail = "Stub" },
+	Sprigling = { Top = "Leaf" },
+	Mossnail = { Top = "Antenna", NoFeet = true },
+	Dewdrake = { Wings = true, Tail = "Long", Horns = true },
+	SunMane = { Top = "Mane", Ears = "Round", Tail = "Long" },
+	Petalwyrm = { Top = "Petals", Tail = "Long" },
+	Glimmerfox = { Ears = "Pointy", Tail = "Long" },
+
+	-- Glowwood Forest
+	Glowmoth = { Wings = true, Top = "Antenna" },
+	Barkbear = { Ears = "Round", Tail = "Stub" },
+	Lumishroom = { Top = "Cap" },
+	Owlantern = { Ears = "Pointy", Wings = true },
+	Vinecat = { Ears = "Pointy", Tail = "Long", Top = "Leaf" },
+	Elderstag = { Horns = true, Ears = "Pointy", Tail = "Stub" },
+	Nightbloom = { Top = "Petals", Wings = true },
+
+	-- Crystal Caves
+	Shardling = { Spikes = true },
+	Geodrop = { Spikes = true, Tail = "Stub" },
+	Prismole = { Ears = "Round", Tail = "Stub" },
+	Quartzowl = { Ears = "Pointy", Wings = true },
+	Amethyrm = { Horns = true, Tail = "Long", Spikes = true },
+	Diamaw = { Spikes = true, Horns = true },
+	Voidgem = { Horns = true, Wings = true, NoFeet = true },
+
+	-- Ember Volcano
+	Cindertoad = { Spikes = true },
+	Ashpup = { Ears = "Pointy", Tail = "Long" },
+	Magmaroo = { Ears = "Long", Tail = "Long" },
+	Flarehawk = { Wings = true, Tail = "Stub", Top = "Mane" },
+	Obsidigon = { Horns = true, Wings = true, Tail = "Long", Spikes = true },
+	Phoenixling = { Wings = true, Tail = "Long", Top = "Mane" },
+	Infernova = { Horns = true, Spikes = true, Wings = true, Tail = "Long" },
+}
+
+return Looks
+]]></string>
+          </Properties>
+        </Item>
+        <Item class="ModuleScript" referent="7">
+          <Properties>
             <string name="Name">Monetization</string>
             <string name="Source"><![CDATA[--!strict
 -- Paste your real IDs here after creating passes and products on the Creator Hub.
@@ -339,7 +403,7 @@ return Monetization
 ]]></string>
           </Properties>
         </Item>
-        <Item class="ModuleScript" referent="7">
+        <Item class="ModuleScript" referent="8">
           <Properties>
             <string name="Name">Rarities</string>
             <string name="Source"><![CDATA[--!strict
@@ -365,7 +429,7 @@ return Rarities
 ]]></string>
           </Properties>
         </Item>
-        <Item class="ModuleScript" referent="8">
+        <Item class="ModuleScript" referent="9">
           <Properties>
             <string name="Name">Variants</string>
             <string name="Source"><![CDATA[--!strict
@@ -435,7 +499,7 @@ return {
 ]]></string>
           </Properties>
         </Item>
-        <Item class="ModuleScript" referent="9">
+        <Item class="ModuleScript" referent="10">
           <Properties>
             <string name="Name">Weekly</string>
             <string name="Source"><![CDATA[--!strict
@@ -487,7 +551,7 @@ return Weekly
 ]]></string>
           </Properties>
         </Item>
-        <Item class="ModuleScript" referent="10">
+        <Item class="ModuleScript" referent="11">
           <Properties>
             <string name="Name">Zones</string>
             <string name="Source"><![CDATA[--!strict
@@ -519,15 +583,17 @@ return {
           </Properties>
         </Item>
       </Item>
-      <Item class="ModuleScript" referent="11">
+      <Item class="ModuleScript" referent="12">
         <Properties>
           <string name="Name">CreatureModel</string>
           <string name="Source"><![CDATA[--!strict
--- Builds a simple, readable creature model from code so the game works with no art yet.
--- Later, swap this for real meshes: keep the same function name and return a Model.
+-- Builds each creature from simple Roblox parts: a body, eyes, and the features listed
+-- for it in Config/Looks (ears, tail, wings, horns and so on).
+-- To use real meshes later, keep the same function name and return a Model with a PrimaryPart.
 
 local Creatures = require(script.Parent.Config.Creatures)
 local Rarities = require(script.Parent.Config.Rarities)
+local Looks = require(script.Parent.Config.Looks)
 
 local CreatureModel = {}
 
@@ -559,13 +625,20 @@ local function eye(parent: BasePart, offset: Vector3, size: number)
 	end
 end
 
-local function attach(body: BasePart, size: Vector3, offset: CFrame, color: Color3, shape: Enum.PartType?): Part
+local function attach(
+	body: BasePart,
+	size: Vector3,
+	offset: CFrame,
+	color: Color3,
+	shape: Enum.PartType?,
+	material: Enum.Material?
+): Part
 	local p = Instance.new("Part")
 	p.Name = "Accessory"
 	p.Shape = shape or Enum.PartType.Block
 	p.Size = size
 	p.Color = color
-	p.Material = Enum.Material.Neon
+	p.Material = material or Enum.Material.Neon
 	p.CanCollide = false
 	p.CanQuery = false
 	p.Massless = true
@@ -628,6 +701,139 @@ local function accessory(body: BasePart, kind: string, s: number)
 				white,
 				Enum.PartType.Ball
 			)
+		end
+	end
+end
+
+-- Ears, tails, wings and the rest. Front of the creature is -Z (where the eyes are).
+local function features(body: BasePart, look: Looks.Look, s: number)
+	local main = body.Color
+	local mat = body.Material
+	local dark = main:Lerp(Color3.new(0, 0, 0), 0.3)
+	local light = main:Lerp(Color3.new(1, 1, 1), 0.5)
+	local Ball = Enum.PartType.Ball
+	local rad = math.rad
+
+	local function add(size: Vector3, offset: CFrame, color: Color3, shape: Enum.PartType?): Part
+		local p = attach(body, size, offset, color, shape, mat)
+		p.Name = "Feature"
+		return p
+	end
+
+	-- Cheeks on everything: small and cute.
+	for _, side in { -1, 1 } do
+		add(
+			Vector3.one * s * 0.13,
+			CFrame.new(side * s * 0.34, -s * 0.04, -s * 0.36),
+			Color3.fromRGB(255, 140, 160),
+			Ball
+		)
+	end
+
+	if not look.NoFeet then
+		for _, side in { -1, 1 } do
+			add(Vector3.one * s * 0.32, CFrame.new(side * s * 0.22, -s * 0.44, -s * 0.08), dark, Ball)
+		end
+	end
+
+	if look.Ears == "Round" then
+		for _, side in { -1, 1 } do
+			add(Vector3.one * s * 0.32, CFrame.new(side * s * 0.32, s * 0.42, 0), dark, Ball)
+		end
+	elseif look.Ears == "Pointy" then
+		for _, side in { -1, 1 } do
+			add(
+				Vector3.new(s * 0.22, s * 0.42, s * 0.12),
+				CFrame.new(side * s * 0.28, s * 0.52, 0) * CFrame.Angles(0, 0, -side * rad(20)),
+				dark
+			)
+		end
+	elseif look.Ears == "Long" then
+		for _, side in { -1, 1 } do
+			add(
+				Vector3.new(s * 0.18, s * 0.75, s * 0.12),
+				CFrame.new(side * s * 0.2, s * 0.78, 0) * CFrame.Angles(0, 0, -side * rad(8)),
+				main
+			)
+		end
+	end
+
+	if look.Tail == "Stub" then
+		add(Vector3.one * s * 0.3, CFrame.new(0, -s * 0.15, s * 0.5), light, Ball)
+	elseif look.Tail == "Long" then
+		add(
+			Vector3.new(s * 0.14, s * 0.14, s * 0.7),
+			CFrame.new(0, s * 0.02, s * 0.72) * CFrame.Angles(rad(30), 0, 0),
+			dark
+		)
+		add(Vector3.one * s * 0.26, CFrame.new(0, s * 0.22, s * 1.02), light, Ball)
+	end
+
+	if look.Wings then
+		for _, side in { -1, 1 } do
+			add(
+				Vector3.new(s * 0.6, s * 0.42, s * 0.08),
+				CFrame.new(side * s * 0.66, s * 0.15, s * 0.12) * CFrame.Angles(0, side * rad(25), side * rad(20)),
+				light
+			)
+		end
+	end
+
+	if look.Horns then
+		for _, side in { -1, 1 } do
+			add(
+				Vector3.new(s * 0.12, s * 0.42, s * 0.12),
+				CFrame.new(side * s * 0.22, s * 0.56, -s * 0.08) * CFrame.Angles(0, 0, -side * rad(25)),
+				Color3.fromRGB(245, 240, 220)
+			)
+		end
+	end
+
+	if look.Spikes then
+		for i = 0, 2 do
+			add(
+				Vector3.one * s * (0.24 - i * 0.03),
+				CFrame.new(0, s * (0.46 - i * 0.08), s * (-0.05 + i * 0.22)) * CFrame.Angles(rad(45), 0, rad(45)),
+				dark
+			)
+		end
+	end
+
+	if look.Top == "Leaf" then
+		add(Vector3.new(s * 0.06, s * 0.22, s * 0.06), CFrame.new(0, s * 0.58, 0), Color3.fromRGB(90, 60, 30))
+		add(
+			Vector3.new(s * 0.3, s * 0.06, s * 0.48),
+			CFrame.new(0, s * 0.7, s * 0.14) * CFrame.Angles(rad(-20), 0, 0),
+			Color3.fromRGB(80, 190, 70)
+		)
+	elseif look.Top == "Cap" then
+		-- Mushroom cap: a cylinder's round faces point along X, so tip it to lie flat.
+		add(
+			Vector3.new(s * 0.34, s * 1.3, s * 1.3),
+			CFrame.new(0, s * 0.42, 0) * CFrame.Angles(0, 0, rad(90)),
+			light,
+			Enum.PartType.Cylinder
+		)
+		add(Vector3.one * s * 0.8, CFrame.new(0, s * 0.5, 0), light, Ball)
+	elseif look.Top == "Petals" or look.Top == "Mane" then
+		local color = if look.Top == "Mane" then dark else light
+		for i = 0, 7 do
+			local angle = i * math.pi / 4
+			add(
+				Vector3.one * s * 0.34,
+				CFrame.new(math.cos(angle) * s * 0.5, math.sin(angle) * s * 0.5, s * 0.05),
+				color,
+				Ball
+			)
+		end
+	elseif look.Top == "Antenna" then
+		for _, side in { -1, 1 } do
+			add(
+				Vector3.new(s * 0.05, s * 0.4, s * 0.05),
+				CFrame.new(side * s * 0.15, s * 0.62, -s * 0.15) * CFrame.Angles(0, 0, -side * rad(15)),
+				dark
+			)
+			add(Vector3.one * s * 0.14, CFrame.new(side * s * 0.2, s * 0.84, -s * 0.15), light, Ball)
 		end
 	end
 end
@@ -701,6 +907,9 @@ function CreatureModel.Build(key: string, showLabel: boolean?): Model
 		body.Material = Enum.Material.Neon
 		sparkle(body, RAINBOW, 25)
 	end
+	-- Built after the variant recolors the body, so ears and tails match it.
+	features(body, Looks[def.Id] or {}, def.Size)
+
 	if variant.Order > 0 then
 		local glow = Instance.new("PointLight")
 		glow.Name = "VariantGlow"
@@ -761,7 +970,7 @@ return CreatureModel
 ]]></string>
         </Properties>
       </Item>
-      <Item class="ModuleScript" referent="12">
+      <Item class="ModuleScript" referent="13">
         <Properties>
           <string name="Name">Format</string>
           <string name="Source"><![CDATA[--!strict
@@ -791,7 +1000,7 @@ return Format
 ]]></string>
         </Properties>
       </Item>
-      <Item class="ModuleScript" referent="13">
+      <Item class="ModuleScript" referent="14">
         <Properties>
           <string name="Name">Remotes</string>
           <string name="Source"><![CDATA[--!strict
@@ -845,11 +1054,11 @@ return Remotes
       </Item>
     </Item>
   </Item>
-  <Item class="ServerScriptService" referent="14">
+  <Item class="ServerScriptService" referent="15">
     <Properties>
       <string name="Name">ServerScriptService</string>
     </Properties>
-    <Item class="Script" referent="15">
+    <Item class="Script" referent="16">
       <Properties>
         <string name="Name">Server</string>
         <token name="RunContext">0</token>
@@ -872,11 +1081,11 @@ GameService.Start()
 print("[CreatureCatcher] Server started")
 ]]></string>
       </Properties>
-      <Item class="Folder" referent="16">
+      <Item class="Folder" referent="17">
         <Properties>
           <string name="Name">Services</string>
         </Properties>
-        <Item class="ModuleScript" referent="17">
+        <Item class="ModuleScript" referent="18">
           <Properties>
             <string name="Name">DataService</string>
             <string name="Source"><![CDATA[--!strict
@@ -1078,7 +1287,7 @@ return DataService
 ]]></string>
           </Properties>
         </Item>
-        <Item class="ModuleScript" referent="18">
+        <Item class="ModuleScript" referent="19">
           <Properties>
             <string name="Name">GameService</string>
             <string name="Source"><![CDATA[--!strict
@@ -1733,7 +1942,7 @@ return GameService
 ]]></string>
           </Properties>
         </Item>
-        <Item class="ModuleScript" referent="19">
+        <Item class="ModuleScript" referent="20">
           <Properties>
             <string name="Name">MonetizationService</string>
             <string name="Source"><![CDATA[--!strict
@@ -1854,7 +2063,7 @@ return MonetizationService
 ]]></string>
           </Properties>
         </Item>
-        <Item class="ModuleScript" referent="20">
+        <Item class="ModuleScript" referent="21">
           <Properties>
             <string name="Name">PlotService</string>
             <string name="Source"><![CDATA[--!strict
@@ -2095,7 +2304,7 @@ return PlotService
 ]]></string>
           </Properties>
         </Item>
-        <Item class="ModuleScript" referent="21">
+        <Item class="ModuleScript" referent="22">
           <Properties>
             <string name="Name">RaidService</string>
             <string name="Source"><![CDATA[--!strict
@@ -2379,7 +2588,7 @@ return RaidService
 ]]></string>
           </Properties>
         </Item>
-        <Item class="ModuleScript" referent="22">
+        <Item class="ModuleScript" referent="23">
           <Properties>
             <string name="Name">WildService</string>
             <string name="Source"><![CDATA[--!strict
@@ -2597,7 +2806,7 @@ return WildService
 ]]></string>
           </Properties>
         </Item>
-        <Item class="ModuleScript" referent="23">
+        <Item class="ModuleScript" referent="24">
           <Properties>
             <string name="Name">WorldBuilder</string>
             <string name="Source"><![CDATA[--!strict
@@ -2607,6 +2816,7 @@ return WildService
 --   Map/Zones/<ZoneId>      (one big flat part per zone, e.g. Map/Zones/Meadow)
 -- and this builder will leave it alone.
 
+local Lighting = game:GetService("Lighting")
 local Workspace = game:GetService("Workspace")
 
 local Shared = game:GetService("ReplicatedStorage"):WaitForChild("Shared")
@@ -2676,6 +2886,171 @@ local function buildPlot(index: number, parent: Instance)
 	plot.Parent = parent
 end
 
+local function rock(parent: Instance, position: Vector3, size: number, color: Color3)
+	part({
+		Name = "Rock",
+		Shape = Enum.PartType.Ball,
+		Size = Vector3.one * size,
+		Position = position + Vector3.new(0, size * 0.2, 0),
+		Color = color,
+		Material = Enum.Material.Slate,
+	}).Parent = parent
+end
+
+local function tree(parent: Instance, position: Vector3, height: number, trunkColor: Color3, leafColor: Color3)
+	part({
+		Name = "Trunk",
+		Size = Vector3.new(2.4, height, 2.4),
+		Position = position + Vector3.new(0, height / 2, 0),
+		Color = trunkColor,
+		Material = Enum.Material.Wood,
+	}).Parent = parent
+	local crown = height * 0.9
+	part({
+		Name = "Leaves",
+		Shape = Enum.PartType.Ball,
+		Size = Vector3.one * crown,
+		Position = position + Vector3.new(0, height + crown * 0.3, 0),
+		Color = leafColor,
+		Material = Enum.Material.Grass,
+		CanCollide = false,
+	}).Parent = parent
+end
+
+local function glowPart(props: { [string]: any }, lightRange: number): Part
+	props.Material = Enum.Material.Neon
+	local p = part(props)
+	local light = Instance.new("PointLight")
+	light.Color = p.Color
+	light.Range = lightRange
+	light.Brightness = 1.5
+	light.Parent = p
+	return p
+end
+
+-- Scatters scenery over a zone. Seeded, so the map is the same on every server.
+local function decorate(zoneId: string, order: number, ground: BasePart, parent: Instance)
+	local rng = Random.new(order * 7919)
+	local folder = Instance.new("Folder")
+	folder.Name = zoneId .. "Scenery"
+	folder.Parent = parent
+	local top = ground.Position.Y + ground.Size.Y / 2
+
+	local function spot(): Vector3
+		local x = rng:NextNumber(-ground.Size.X / 2 + 6, ground.Size.X / 2 - 6)
+		local z = rng:NextNumber(-ground.Size.Z / 2 + 6, ground.Size.Z / 2 - 6)
+		return Vector3.new(ground.Position.X + x, top, ground.Position.Z + z)
+	end
+
+	if zoneId == "Meadow" then
+		for _ = 1, 12 do
+			tree(folder, spot(), rng:NextNumber(7, 10), Color3.fromRGB(120, 80, 50), Color3.fromRGB(70, 170, 70))
+		end
+		local petals = { Color3.fromRGB(255, 120, 160), Color3.fromRGB(255, 220, 80), Color3.fromRGB(250, 250, 255) }
+		for _ = 1, 40 do
+			local at = spot()
+			part({
+				Name = "Flower",
+				Shape = Enum.PartType.Ball,
+				Size = Vector3.one * 1.2,
+				Position = at + Vector3.new(0, 1, 0),
+				Color = petals[rng:NextInteger(1, #petals)],
+				CanCollide = false,
+				CanQuery = false,
+			}).Parent = folder
+		end
+	elseif zoneId == "Glowwood" then
+		for _ = 1, 16 do
+			tree(folder, spot(), rng:NextNumber(14, 20), Color3.fromRGB(50, 40, 45), Color3.fromRGB(20, 90, 80))
+		end
+		for _ = 1, 24 do
+			local at = spot()
+			part({
+				Name = "MushroomStem",
+				Size = Vector3.new(0.8, 2, 0.8),
+				Position = at + Vector3.new(0, 1, 0),
+				Color = Color3.fromRGB(230, 230, 210),
+				CanCollide = false,
+				CanQuery = false,
+			}).Parent = folder
+			glowPart({
+				Name = "MushroomCap",
+				Shape = Enum.PartType.Ball,
+				Size = Vector3.one * 2.6,
+				Position = at + Vector3.new(0, 2.6, 0),
+				Color = if rng:NextNumber() < 0.5 then Color3.fromRGB(80, 255, 220) else Color3.fromRGB(190, 110, 255),
+				CanCollide = false,
+				CanQuery = false,
+			}, 12).Parent = folder
+		end
+	elseif zoneId == "Crystal" then
+		local tints = { Color3.fromRGB(150, 220, 255), Color3.fromRGB(190, 130, 255), Color3.fromRGB(255, 150, 240) }
+		for _ = 1, 26 do
+			local at = spot()
+			local height = rng:NextNumber(5, 14)
+			local crystal = glowPart({
+				Name = "Crystal",
+				Size = Vector3.new(2.2, height, 2.2),
+				Color = tints[rng:NextInteger(1, #tints)],
+				Transparency = 0.15,
+			}, 14)
+			crystal.CFrame = CFrame.new(at + Vector3.new(0, height * 0.4, 0))
+				* CFrame.Angles(math.rad(rng:NextNumber(-18, 18)), math.rad(rng:NextNumber(0, 90)), math.rad(rng:NextNumber(-18, 18)))
+			crystal.Parent = folder
+		end
+		for _ = 1, 14 do
+			rock(folder, spot(), rng:NextNumber(4, 9), Color3.fromRGB(90, 100, 130))
+		end
+	elseif zoneId == "Volcano" then
+		for _ = 1, 22 do
+			rock(folder, spot(), rng:NextNumber(4, 12), Color3.fromRGB(45, 35, 35))
+		end
+		for _ = 1, 10 do
+			local at = spot()
+			local width = rng:NextNumber(10, 20)
+			-- A cylinder's round faces point along X, so tip it to lie flat.
+			local lava = glowPart({
+				Name = "Lava",
+				Shape = Enum.PartType.Cylinder,
+				Size = Vector3.new(0.3, width, width),
+				Color = Color3.fromRGB(255, 110, 20),
+				CanCollide = false,
+				CanQuery = false,
+			}, 18)
+			lava.CFrame = CFrame.new(at + Vector3.new(0, 0.1, 0)) * CFrame.Angles(0, 0, math.rad(90))
+			lava.Parent = folder
+		end
+	end
+end
+
+local ZONE_MATERIALS: { [string]: Enum.Material } = {
+	Meadow = Enum.Material.Grass,
+	Glowwood = Enum.Material.LeafyGrass,
+	Crystal = Enum.Material.Slate,
+	Volcano = Enum.Material.Basalt,
+}
+
+local function setLighting()
+	Lighting.ClockTime = 14
+	Lighting.Brightness = 2.5
+	Lighting.OutdoorAmbient = Color3.fromRGB(140, 140, 150)
+	if not Lighting:FindFirstChildOfClass("Atmosphere") then
+		local atmosphere = Instance.new("Atmosphere")
+		atmosphere.Density = 0.28
+		atmosphere.Color = Color3.fromRGB(200, 225, 255)
+		atmosphere.Decay = Color3.fromRGB(110, 140, 200)
+		atmosphere.Haze = 1
+		atmosphere.Parent = Lighting
+	end
+	if not Lighting:FindFirstChild("GameColor") then
+		local color = Instance.new("ColorCorrectionEffect")
+		color.Name = "GameColor"
+		color.Saturation = 0.2
+		color.Contrast = 0.05
+		color.Parent = Lighting
+	end
+end
+
 function WorldBuilder.Build(): Instance
 	local existing = Workspace:FindFirstChild("Map")
 	if existing then
@@ -2737,9 +3112,10 @@ function WorldBuilder.Build(): Instance
 			Size = Vector3.new(240, 1, depth),
 			Position = Vector3.new(0, 0.5, z + depth / 2),
 			Color = zone.GroundColor,
-			Material = Enum.Material.Grass,
+			Material = ZONE_MATERIALS[zone.Id] or Enum.Material.Grass,
 		})
 		ground.Parent = zones
+		decorate(zone.Id, zone.Order, ground, map)
 		local label = if zone.UnlockCost > 0 then `{zone.Name} (unlock in Shop)` else zone.Name
 		local marker = part({
 			Name = zone.Id .. "Sign",
@@ -2753,6 +3129,7 @@ function WorldBuilder.Build(): Instance
 		z += depth
 	end
 
+	setLighting()
 	map.Parent = Workspace
 	return map
 end
@@ -2764,15 +3141,15 @@ return WorldBuilder
       </Item>
     </Item>
   </Item>
-  <Item class="StarterPlayer" referent="24">
+  <Item class="StarterPlayer" referent="25">
     <Properties>
       <string name="Name">StarterPlayer</string>
     </Properties>
-    <Item class="StarterPlayerScripts" referent="25">
+    <Item class="StarterPlayerScripts" referent="26">
       <Properties>
         <string name="Name">StarterPlayerScripts</string>
       </Properties>
-      <Item class="LocalScript" referent="26">
+      <Item class="LocalScript" referent="27">
         <Properties>
           <string name="Name">Client</string>
           <string name="Source"><![CDATA[--!strict
@@ -2946,7 +3323,7 @@ UserInputService.InputChanged:Connect(function(input)
 end)
 ]]></string>
         </Properties>
-        <Item class="ModuleScript" referent="27">
+        <Item class="ModuleScript" referent="28">
           <Properties>
             <string name="Name">UI</string>
             <string name="Source"><![CDATA[--!strict

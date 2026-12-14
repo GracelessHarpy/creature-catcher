@@ -5,6 +5,7 @@
 --   Map/Zones/<ZoneId>      (one big flat part per zone, e.g. Map/Zones/Meadow)
 -- and this builder will leave it alone.
 
+local Lighting = game:GetService("Lighting")
 local Workspace = game:GetService("Workspace")
 
 local Shared = game:GetService("ReplicatedStorage"):WaitForChild("Shared")
@@ -74,6 +75,171 @@ local function buildPlot(index: number, parent: Instance)
 	plot.Parent = parent
 end
 
+local function rock(parent: Instance, position: Vector3, size: number, color: Color3)
+	part({
+		Name = "Rock",
+		Shape = Enum.PartType.Ball,
+		Size = Vector3.one * size,
+		Position = position + Vector3.new(0, size * 0.2, 0),
+		Color = color,
+		Material = Enum.Material.Slate,
+	}).Parent = parent
+end
+
+local function tree(parent: Instance, position: Vector3, height: number, trunkColor: Color3, leafColor: Color3)
+	part({
+		Name = "Trunk",
+		Size = Vector3.new(2.4, height, 2.4),
+		Position = position + Vector3.new(0, height / 2, 0),
+		Color = trunkColor,
+		Material = Enum.Material.Wood,
+	}).Parent = parent
+	local crown = height * 0.9
+	part({
+		Name = "Leaves",
+		Shape = Enum.PartType.Ball,
+		Size = Vector3.one * crown,
+		Position = position + Vector3.new(0, height + crown * 0.3, 0),
+		Color = leafColor,
+		Material = Enum.Material.Grass,
+		CanCollide = false,
+	}).Parent = parent
+end
+
+local function glowPart(props: { [string]: any }, lightRange: number): Part
+	props.Material = Enum.Material.Neon
+	local p = part(props)
+	local light = Instance.new("PointLight")
+	light.Color = p.Color
+	light.Range = lightRange
+	light.Brightness = 1.5
+	light.Parent = p
+	return p
+end
+
+-- Scatters scenery over a zone. Seeded, so the map is the same on every server.
+local function decorate(zoneId: string, order: number, ground: BasePart, parent: Instance)
+	local rng = Random.new(order * 7919)
+	local folder = Instance.new("Folder")
+	folder.Name = zoneId .. "Scenery"
+	folder.Parent = parent
+	local top = ground.Position.Y + ground.Size.Y / 2
+
+	local function spot(): Vector3
+		local x = rng:NextNumber(-ground.Size.X / 2 + 6, ground.Size.X / 2 - 6)
+		local z = rng:NextNumber(-ground.Size.Z / 2 + 6, ground.Size.Z / 2 - 6)
+		return Vector3.new(ground.Position.X + x, top, ground.Position.Z + z)
+	end
+
+	if zoneId == "Meadow" then
+		for _ = 1, 12 do
+			tree(folder, spot(), rng:NextNumber(7, 10), Color3.fromRGB(120, 80, 50), Color3.fromRGB(70, 170, 70))
+		end
+		local petals = { Color3.fromRGB(255, 120, 160), Color3.fromRGB(255, 220, 80), Color3.fromRGB(250, 250, 255) }
+		for _ = 1, 40 do
+			local at = spot()
+			part({
+				Name = "Flower",
+				Shape = Enum.PartType.Ball,
+				Size = Vector3.one * 1.2,
+				Position = at + Vector3.new(0, 1, 0),
+				Color = petals[rng:NextInteger(1, #petals)],
+				CanCollide = false,
+				CanQuery = false,
+			}).Parent = folder
+		end
+	elseif zoneId == "Glowwood" then
+		for _ = 1, 16 do
+			tree(folder, spot(), rng:NextNumber(14, 20), Color3.fromRGB(50, 40, 45), Color3.fromRGB(20, 90, 80))
+		end
+		for _ = 1, 24 do
+			local at = spot()
+			part({
+				Name = "MushroomStem",
+				Size = Vector3.new(0.8, 2, 0.8),
+				Position = at + Vector3.new(0, 1, 0),
+				Color = Color3.fromRGB(230, 230, 210),
+				CanCollide = false,
+				CanQuery = false,
+			}).Parent = folder
+			glowPart({
+				Name = "MushroomCap",
+				Shape = Enum.PartType.Ball,
+				Size = Vector3.one * 2.6,
+				Position = at + Vector3.new(0, 2.6, 0),
+				Color = if rng:NextNumber() < 0.5 then Color3.fromRGB(80, 255, 220) else Color3.fromRGB(190, 110, 255),
+				CanCollide = false,
+				CanQuery = false,
+			}, 12).Parent = folder
+		end
+	elseif zoneId == "Crystal" then
+		local tints = { Color3.fromRGB(150, 220, 255), Color3.fromRGB(190, 130, 255), Color3.fromRGB(255, 150, 240) }
+		for _ = 1, 26 do
+			local at = spot()
+			local height = rng:NextNumber(5, 14)
+			local crystal = glowPart({
+				Name = "Crystal",
+				Size = Vector3.new(2.2, height, 2.2),
+				Color = tints[rng:NextInteger(1, #tints)],
+				Transparency = 0.15,
+			}, 14)
+			crystal.CFrame = CFrame.new(at + Vector3.new(0, height * 0.4, 0))
+				* CFrame.Angles(math.rad(rng:NextNumber(-18, 18)), math.rad(rng:NextNumber(0, 90)), math.rad(rng:NextNumber(-18, 18)))
+			crystal.Parent = folder
+		end
+		for _ = 1, 14 do
+			rock(folder, spot(), rng:NextNumber(4, 9), Color3.fromRGB(90, 100, 130))
+		end
+	elseif zoneId == "Volcano" then
+		for _ = 1, 22 do
+			rock(folder, spot(), rng:NextNumber(4, 12), Color3.fromRGB(45, 35, 35))
+		end
+		for _ = 1, 10 do
+			local at = spot()
+			local width = rng:NextNumber(10, 20)
+			-- A cylinder's round faces point along X, so tip it to lie flat.
+			local lava = glowPart({
+				Name = "Lava",
+				Shape = Enum.PartType.Cylinder,
+				Size = Vector3.new(0.3, width, width),
+				Color = Color3.fromRGB(255, 110, 20),
+				CanCollide = false,
+				CanQuery = false,
+			}, 18)
+			lava.CFrame = CFrame.new(at + Vector3.new(0, 0.1, 0)) * CFrame.Angles(0, 0, math.rad(90))
+			lava.Parent = folder
+		end
+	end
+end
+
+local ZONE_MATERIALS: { [string]: Enum.Material } = {
+	Meadow = Enum.Material.Grass,
+	Glowwood = Enum.Material.LeafyGrass,
+	Crystal = Enum.Material.Slate,
+	Volcano = Enum.Material.Basalt,
+}
+
+local function setLighting()
+	Lighting.ClockTime = 14
+	Lighting.Brightness = 2.5
+	Lighting.OutdoorAmbient = Color3.fromRGB(140, 140, 150)
+	if not Lighting:FindFirstChildOfClass("Atmosphere") then
+		local atmosphere = Instance.new("Atmosphere")
+		atmosphere.Density = 0.28
+		atmosphere.Color = Color3.fromRGB(200, 225, 255)
+		atmosphere.Decay = Color3.fromRGB(110, 140, 200)
+		atmosphere.Haze = 1
+		atmosphere.Parent = Lighting
+	end
+	if not Lighting:FindFirstChild("GameColor") then
+		local color = Instance.new("ColorCorrectionEffect")
+		color.Name = "GameColor"
+		color.Saturation = 0.2
+		color.Contrast = 0.05
+		color.Parent = Lighting
+	end
+end
+
 function WorldBuilder.Build(): Instance
 	local existing = Workspace:FindFirstChild("Map")
 	if existing then
@@ -135,9 +301,10 @@ function WorldBuilder.Build(): Instance
 			Size = Vector3.new(240, 1, depth),
 			Position = Vector3.new(0, 0.5, z + depth / 2),
 			Color = zone.GroundColor,
-			Material = Enum.Material.Grass,
+			Material = ZONE_MATERIALS[zone.Id] or Enum.Material.Grass,
 		})
 		ground.Parent = zones
+		decorate(zone.Id, zone.Order, ground, map)
 		local label = if zone.UnlockCost > 0 then `{zone.Name} (unlock in Shop)` else zone.Name
 		local marker = part({
 			Name = zone.Id .. "Sign",
@@ -151,6 +318,7 @@ function WorldBuilder.Build(): Instance
 		z += depth
 	end
 
+	setLighting()
 	map.Parent = Workspace
 	return map
 end

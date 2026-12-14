@@ -1,9 +1,11 @@
 --!strict
--- Builds a simple, readable creature model from code so the game works with no art yet.
--- Later, swap this for real meshes: keep the same function name and return a Model.
+-- Builds each creature from simple Roblox parts: a body, eyes, and the features listed
+-- for it in Config/Looks (ears, tail, wings, horns and so on).
+-- To use real meshes later, keep the same function name and return a Model with a PrimaryPart.
 
 local Creatures = require(script.Parent.Config.Creatures)
 local Rarities = require(script.Parent.Config.Rarities)
+local Looks = require(script.Parent.Config.Looks)
 
 local CreatureModel = {}
 
@@ -35,13 +37,20 @@ local function eye(parent: BasePart, offset: Vector3, size: number)
 	end
 end
 
-local function attach(body: BasePart, size: Vector3, offset: CFrame, color: Color3, shape: Enum.PartType?): Part
+local function attach(
+	body: BasePart,
+	size: Vector3,
+	offset: CFrame,
+	color: Color3,
+	shape: Enum.PartType?,
+	material: Enum.Material?
+): Part
 	local p = Instance.new("Part")
 	p.Name = "Accessory"
 	p.Shape = shape or Enum.PartType.Block
 	p.Size = size
 	p.Color = color
-	p.Material = Enum.Material.Neon
+	p.Material = material or Enum.Material.Neon
 	p.CanCollide = false
 	p.CanQuery = false
 	p.Massless = true
@@ -104,6 +113,139 @@ local function accessory(body: BasePart, kind: string, s: number)
 				white,
 				Enum.PartType.Ball
 			)
+		end
+	end
+end
+
+-- Ears, tails, wings and the rest. Front of the creature is -Z (where the eyes are).
+local function features(body: BasePart, look: Looks.Look, s: number)
+	local main = body.Color
+	local mat = body.Material
+	local dark = main:Lerp(Color3.new(0, 0, 0), 0.3)
+	local light = main:Lerp(Color3.new(1, 1, 1), 0.5)
+	local Ball = Enum.PartType.Ball
+	local rad = math.rad
+
+	local function add(size: Vector3, offset: CFrame, color: Color3, shape: Enum.PartType?): Part
+		local p = attach(body, size, offset, color, shape, mat)
+		p.Name = "Feature"
+		return p
+	end
+
+	-- Cheeks on everything: small and cute.
+	for _, side in { -1, 1 } do
+		add(
+			Vector3.one * s * 0.13,
+			CFrame.new(side * s * 0.34, -s * 0.04, -s * 0.36),
+			Color3.fromRGB(255, 140, 160),
+			Ball
+		)
+	end
+
+	if not look.NoFeet then
+		for _, side in { -1, 1 } do
+			add(Vector3.one * s * 0.32, CFrame.new(side * s * 0.22, -s * 0.44, -s * 0.08), dark, Ball)
+		end
+	end
+
+	if look.Ears == "Round" then
+		for _, side in { -1, 1 } do
+			add(Vector3.one * s * 0.32, CFrame.new(side * s * 0.32, s * 0.42, 0), dark, Ball)
+		end
+	elseif look.Ears == "Pointy" then
+		for _, side in { -1, 1 } do
+			add(
+				Vector3.new(s * 0.22, s * 0.42, s * 0.12),
+				CFrame.new(side * s * 0.28, s * 0.52, 0) * CFrame.Angles(0, 0, -side * rad(20)),
+				dark
+			)
+		end
+	elseif look.Ears == "Long" then
+		for _, side in { -1, 1 } do
+			add(
+				Vector3.new(s * 0.18, s * 0.75, s * 0.12),
+				CFrame.new(side * s * 0.2, s * 0.78, 0) * CFrame.Angles(0, 0, -side * rad(8)),
+				main
+			)
+		end
+	end
+
+	if look.Tail == "Stub" then
+		add(Vector3.one * s * 0.3, CFrame.new(0, -s * 0.15, s * 0.5), light, Ball)
+	elseif look.Tail == "Long" then
+		add(
+			Vector3.new(s * 0.14, s * 0.14, s * 0.7),
+			CFrame.new(0, s * 0.02, s * 0.72) * CFrame.Angles(rad(30), 0, 0),
+			dark
+		)
+		add(Vector3.one * s * 0.26, CFrame.new(0, s * 0.22, s * 1.02), light, Ball)
+	end
+
+	if look.Wings then
+		for _, side in { -1, 1 } do
+			add(
+				Vector3.new(s * 0.6, s * 0.42, s * 0.08),
+				CFrame.new(side * s * 0.66, s * 0.15, s * 0.12) * CFrame.Angles(0, side * rad(25), side * rad(20)),
+				light
+			)
+		end
+	end
+
+	if look.Horns then
+		for _, side in { -1, 1 } do
+			add(
+				Vector3.new(s * 0.12, s * 0.42, s * 0.12),
+				CFrame.new(side * s * 0.22, s * 0.56, -s * 0.08) * CFrame.Angles(0, 0, -side * rad(25)),
+				Color3.fromRGB(245, 240, 220)
+			)
+		end
+	end
+
+	if look.Spikes then
+		for i = 0, 2 do
+			add(
+				Vector3.one * s * (0.24 - i * 0.03),
+				CFrame.new(0, s * (0.46 - i * 0.08), s * (-0.05 + i * 0.22)) * CFrame.Angles(rad(45), 0, rad(45)),
+				dark
+			)
+		end
+	end
+
+	if look.Top == "Leaf" then
+		add(Vector3.new(s * 0.06, s * 0.22, s * 0.06), CFrame.new(0, s * 0.58, 0), Color3.fromRGB(90, 60, 30))
+		add(
+			Vector3.new(s * 0.3, s * 0.06, s * 0.48),
+			CFrame.new(0, s * 0.7, s * 0.14) * CFrame.Angles(rad(-20), 0, 0),
+			Color3.fromRGB(80, 190, 70)
+		)
+	elseif look.Top == "Cap" then
+		-- Mushroom cap: a cylinder's round faces point along X, so tip it to lie flat.
+		add(
+			Vector3.new(s * 0.34, s * 1.3, s * 1.3),
+			CFrame.new(0, s * 0.42, 0) * CFrame.Angles(0, 0, rad(90)),
+			light,
+			Enum.PartType.Cylinder
+		)
+		add(Vector3.one * s * 0.8, CFrame.new(0, s * 0.5, 0), light, Ball)
+	elseif look.Top == "Petals" or look.Top == "Mane" then
+		local color = if look.Top == "Mane" then dark else light
+		for i = 0, 7 do
+			local angle = i * math.pi / 4
+			add(
+				Vector3.one * s * 0.34,
+				CFrame.new(math.cos(angle) * s * 0.5, math.sin(angle) * s * 0.5, s * 0.05),
+				color,
+				Ball
+			)
+		end
+	elseif look.Top == "Antenna" then
+		for _, side in { -1, 1 } do
+			add(
+				Vector3.new(s * 0.05, s * 0.4, s * 0.05),
+				CFrame.new(side * s * 0.15, s * 0.62, -s * 0.15) * CFrame.Angles(0, 0, -side * rad(15)),
+				dark
+			)
+			add(Vector3.one * s * 0.14, CFrame.new(side * s * 0.2, s * 0.84, -s * 0.15), light, Ball)
 		end
 	end
 end
@@ -177,6 +319,9 @@ function CreatureModel.Build(key: string, showLabel: boolean?): Model
 		body.Material = Enum.Material.Neon
 		sparkle(body, RAINBOW, 25)
 	end
+	-- Built after the variant recolors the body, so ears and tails match it.
+	features(body, Looks[def.Id] or {}, def.Size)
+
 	if variant.Order > 0 then
 		local glow = Instance.new("PointLight")
 		glow.Name = "VariantGlow"
