@@ -2505,7 +2505,7 @@ local function spawnOne(zoneId: string)
 	if not ground or not picked then
 		return
 	end
-	local def: Creatures.Creature = picked
+	local def = picked :: Creatures.Creature
 	local variant = Variants.Normal
 	local roll = rng:NextNumber()
 	for _, candidate in Variants.List do
