@@ -52,6 +52,7 @@ Built with [Rojo](https://rojo.space). To rebuild the place file: `rojo build de
 - **Weekly limited creature:** one special creature per week (new one every Friday, noon Central), 1 in 100 spawns, gone forever after its week. 8 weeks are pre-scheduled in `src/shared/Config/Weekly.luau`; add more before Feb 12, 2027
 - **Throw timing bar:** tapping a creature starts a timing bar. Green zone = 1.25x catch chance, gold zone = 2x, miss = 0.6x
 - **Goals:** a Goal line always shows the next thing to do, with a cash reward (edit the list in `src/server/Services/QuestService.luau`)
+- **Fusion:** 3 of the same creature fuse into the next variant (Normal, Shiny, Golden, Rainbow) from the Shop
 - Base that earns cash every second, with upgrades, zone unlocks and rebirths
 - **Raids:** hold "Steal" on a creature in another player's base, then run it to your own pad.
   The owner can tag you to stop it. Bases get a shield after a theft, and the Lock button gives a short shield.

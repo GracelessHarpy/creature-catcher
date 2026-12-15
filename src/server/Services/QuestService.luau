@@ -22,7 +22,7 @@ export type Info = {
 
 type Quest = {
 	Text: string,
-	Event: string, -- "Catch" | "Collect" | "BuyBait" | "BuySlot" | "UnlockZone" | "Rebirth"
+	Event: string, -- "Catch" | "Collect" | "BuyBait" | "BuySlot" | "UnlockZone" | "Fuse" | "Rebirth"
 	Goal: number,
 	Reward: number,
 	Filter: ((Info) -> boolean)?,
@@ -69,6 +69,7 @@ local QUESTS: { Quest } = {
 		end,
 	},
 	{ Text = "Catch 10 creatures", Event = "Catch", Goal = 10, Reward = 500 },
+	{ Text = "Fuse 3 of the same creature in the Shop", Event = "Fuse", Goal = 1, Reward = 750 },
 	{ Text = "Add a slot to your base in the Shop", Event = "BuySlot", Goal = 1, Reward = 500 },
 	{ Text = "Catch a Rare or better creature", Event = "Catch", Goal = 1, Reward = 1_000, Filter = rarityAtLeast(3) },
 	{ Text = "Discover 5 different creatures", Event = "Catch", Goal = 5, Reward = 1_500, Absolute = discovered },

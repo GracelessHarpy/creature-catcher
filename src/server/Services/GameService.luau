@@ -144,6 +144,37 @@ local function updateLeaderstats(player: Player, profile: Profile)
 	end
 end
 
+-- Fusion helpers (the Fuse action itself is further down).
+local NEXT_VARIANT: { [string]: string } = { Normal = "Shiny", Shiny = "Golden", Golden = "Rainbow" }
+
+-- The key a creature turns into when fused, or nil if it is already Rainbow.
+local function fusedKey(key: string): string?
+	local parts = string.split(key, ":")
+	local nextVariant = NEXT_VARIANT[parts[2] or "Normal"]
+	if not nextVariant or not Creatures.Get(key) then
+		return nil
+	end
+	return Creatures.MakeKey(parts[1], nextVariant, tonumber(parts[3]))
+end
+
+local function countByKey(profile: Profile): { [string]: number }
+	local counts: { [string]: number } = {}
+	for _, key in profile.Creatures do
+		counts[key] = (counts[key] or 0) + 1
+	end
+	return counts
+end
+
+local function fusionsReady(profile: Profile): number
+	local ready = 0
+	for key, count in countByKey(profile) do
+		if count >= 3 and fusedKey(key) then
+			ready += math.floor(count / 3)
+		end
+	end
+	return ready
+end
+
 function GameService.PushState(player: Player)
 	local profile = DataService.Get(player)
 	if not profile then
@@ -166,6 +197,7 @@ function GameService.PushState(player: Player)
 		WeeklyId = if weekly then weekly.Id else nil,
 		WeeklyLeft = weeklyLeft,
 		Quest = QuestService.StateFor(player, profile),
+		FusionsReady = fusionsReady(profile),
 		WeekNumber = Weekly.WeekNumber(os.time()),
 		Cash = profile.Cash,
 		Bait = profile.Bait,
@@ -422,6 +454,53 @@ local function sellStorage(player: Player, profile: Profile): (boolean, string?)
 	return true, `Sold {#sorted - slots} creatures for {Format.Cash(earned)}`
 end
 
+---------------------------------------------------------------------
+-- Fusion: 3 of the same creature become 1 of the next variant.
+---------------------------------------------------------------------
+
+local function fuseAll(player: Player, profile: Profile): (boolean, string?)
+	local total = 0
+	local best: string? = nil
+	-- Repeat so new Shinies can fuse into Goldens in the same press.
+	for _ = 1, 4 do
+		local fusedThisPass = 0
+		for key, count in countByKey(profile) do
+			local result = fusedKey(key)
+			local times = math.floor(count / 3)
+			if result and times > 0 then
+				local toRemove = times * 3
+				for i = #profile.Creatures, 1, -1 do
+					if toRemove > 0 and profile.Creatures[i] == key then
+						table.remove(profile.Creatures, i)
+						toRemove -= 1
+					end
+				end
+				for _ = 1, times do
+					table.insert(profile.Creatures, result)
+				end
+				fusedThisPass += times
+				if not best or Creatures.Income(result) > Creatures.Income(best) then
+					best = result
+				end
+			end
+		end
+		total += fusedThisPass
+		if fusedThisPass == 0 then
+			break
+		end
+	end
+	if total == 0 or not best then
+		return false, "You need 3 of the same creature to fuse"
+	end
+	local top = best :: string
+	refreshBase(player)
+	QuestService.Report(player, "Fuse")
+	if Creatures.VariantOf(top).Order >= 3 then
+		NotifyEvent:FireAllClients(`{player.DisplayName} fused a {Creatures.DisplayName(top)}!`, "rare")
+	end
+	return true, `Fused {total}x! Best result: {Creatures.DisplayName(top)}`
+end
+
 local function rebirth(player: Player, profile: Profile): (boolean, string?)
 	local cost = GameConfig.RebirthCost(profile.Rebirths)
 	if profile.Cash < cost then
@@ -506,6 +585,7 @@ local handlers: { [string]: (Player, Profile, ...any) -> (boolean, string?) } = 
 	BuySlot = buySlot,
 	UnlockZone = unlockZone,
 	SellStorage = sellStorage,
+	Fuse = fuseAll,
 	Rebirth = rebirth,
 	Home = function(player)
 		return goHome(player)

@@ -460,6 +460,19 @@ local function buildShop()
 	end)
 
 	order += 1
+	section(shopPanel, order, "Fusion (3 of the same creature make 1 stronger one)")
+	order += 1
+	local fuseText, fuseBtn = row(shopPanel, order, Color3.fromRGB(180, 90, 255), function()
+		request("Fuse")
+	end)
+	table.insert(refreshers, function()
+		local ready: number = state.FusionsReady or 0
+		fuseText.Text = `Ready to fuse: {ready}`
+		fuseBtn.Text = "Fuse all"
+		fuseBtn.BackgroundColor3 = if ready > 0 then Color3.fromRGB(180, 90, 255) else COLORS.Muted
+	end)
+
+	order += 1
 	section(shopPanel, order, "Zones")
 	for _, zone in Zones.List do
 		if zone.UnlockCost <= 0 then
