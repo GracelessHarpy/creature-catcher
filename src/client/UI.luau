@@ -169,6 +169,11 @@ end
 
 function UI.Toast(text: string, kind: string?)
 	local color = COLORS.Panel
+	if kind == "goal" then
+		color = Color3.fromRGB(150, 110, 10)
+		UI.Flash("GOAL COMPLETE!", COLORS.Gold)
+		UI.PlaySound("Goal")
+	end
 	if kind == "good" or kind == "cash" then
 		color = Color3.fromRGB(40, 120, 70)
 	elseif kind == "bad" then
@@ -196,6 +201,50 @@ function UI.Toast(text: string, kind: string?)
 	end)
 end
 
+-- Built-in Roblox sounds, so nothing needs uploading. Swap these ids for custom sounds later.
+local SOUNDS: { [string]: string } = {
+	Throw = "rbxasset://sounds/swoosh.wav",
+	Perfect = "rbxasset://sounds/electronicpingshort.wav",
+	Catch = "rbxasset://sounds/electronicpingshort.wav",
+	BigCatch = "rbxasset://sounds/victory.wav",
+	Miss = "rbxasset://sounds/button.wav",
+	Goal = "rbxasset://sounds/victory.wav",
+}
+local soundCache: { [string]: Sound } = {}
+
+function UI.PlaySound(name: string)
+	local id = SOUNDS[name]
+	if not id then
+		return
+	end
+	local sound = soundCache[name]
+	if not sound then
+		sound = Instance.new("Sound")
+		sound.Name = name
+		sound.SoundId = id
+		sound.Volume = 0.6
+		sound.Parent = gui
+		soundCache[name] = sound
+	end
+	sound:Play()
+end
+
+-- Short punchy text in the middle of the screen.
+function UI.Flash(text: string, color: Color3)
+	local l = label(gui, text, UDim2.fromScale(0.5, 0.1), UDim2.fromScale(0.25, 0.42), color)
+	l.TextStrokeTransparency = 0
+	local scale = Instance.new("UIScale")
+	scale.Scale = 0.6
+	scale.Parent = l
+	TweenService:Create(scale, TweenInfo.new(0.18, Enum.EasingStyle.Back), { Scale = 1 }):Play()
+	task.delay(0.7, function()
+		local t = TweenService:Create(l, TweenInfo.new(0.3), { TextTransparency = 1, TextStrokeTransparency = 1 })
+		t:Play()
+		t.Completed:Wait()
+		l:Destroy()
+	end)
+end
+
 -- Big center popup for a catch.
 function UI.CatchPopup(success: boolean, creatureId: string, chance: number, isNew: boolean)
 	local def = Creatures.Get(creatureId)
@@ -206,8 +255,10 @@ function UI.CatchPopup(success: boolean, creatureId: string, chance: number, isN
 	local name = Creatures.DisplayName(creatureId)
 	local text
 	if success then
-		text = (if isNew then "NEW! " else "") .. `Caught {name}!`
+		text = (if isNew then "NEW! " else "") .. `Caught {name}!  +{Format.Cash(Creatures.Income(creatureId))}/s`
+		UI.PlaySound(if rarity.Order >= 4 then "BigCatch" else "Catch")
 	else
+		UI.PlaySound("Miss")
 		text = `{name} escaped! ({math.floor(chance * 100)}% chance)`
 	end
 	local l = label(gui, text, UDim2.fromScale(0.6, 0.08), UDim2.fromScale(0.2, 0.3), if success then rarity.Color else COLORS.Bad)
@@ -227,18 +278,19 @@ end
 ---------------------------------------------------------------------
 
 local function buildHud()
+	-- Money box in the top-right corner, out of the way of the action.
 	local top = Instance.new("Frame")
-	top.Size = UDim2.new(0, 280, 0, 96)
-	top.Position = UDim2.new(0.5, -140, 0, 8)
+	top.Size = UDim2.new(0, 190, 0, 62)
+	top.Position = UDim2.new(1, -198, 0, 6)
 	top.BackgroundColor3 = COLORS.Panel
 	top.BackgroundTransparency = 0.2
 	top.Parent = gui
-	corner(top, 12)
-	cashLabel = label(top, "$0", UDim2.new(1, -16, 0.48, 0), UDim2.new(0, 8, 0.04, 0), COLORS.Gold)
-	incomeLabel = label(top, "+$0/s", UDim2.new(1, -16, 0.26, 0), UDim2.new(0, 8, 0.5, 0), COLORS.Good)
-	luckLabel = label(top, "", UDim2.new(1, -16, 0.2, 0), UDim2.new(0, 8, 0.77, 0), COLORS.Muted)
+	corner(top, 10)
+	cashLabel = label(top, "$0", UDim2.new(1, -12, 0.5, 0), UDim2.new(0, 6, 0.02, 0), COLORS.Gold)
+	incomeLabel = label(top, "+$0/s", UDim2.new(1, -12, 0.26, 0), UDim2.new(0, 6, 0.5, 0), COLORS.Good)
+	luckLabel = label(top, "", UDim2.new(1, -12, 0.2, 0), UDim2.new(0, 6, 0.77, 0), COLORS.Muted)
 
-	local weeklyLabel = label(gui, "", UDim2.new(0, 320, 0, 24), UDim2.new(0.5, -160, 0, 108), Rarities.Limited.Color)
+	local weeklyLabel = label(gui, "", UDim2.new(0, 190, 0, 16), UDim2.new(1, -198, 0, 70), Rarities.Limited.Color)
 	weeklyLabel.TextStrokeTransparency = 0
 	table.insert(refreshers, function()
 		local def = state.WeeklyId and Creatures.ById[state.WeeklyId]
@@ -248,7 +300,27 @@ local function buildHud()
 			local days = math.floor(left / 86400)
 			local hours = math.floor(left % 86400 / 3600)
 			local timeText = if days > 0 then `{days}d {hours}h` else `{hours}h {math.floor(left % 3600 / 60)}m`
-			weeklyLabel.Text = `Weekly: {def.Name} ({timeText} left)`
+			weeklyLabel.Text = `Weekly: {def.Name} ({timeText})`
+		end
+	end)
+
+	-- Goal strip at the top center: always says what to do next.
+	local goal = Instance.new("Frame")
+	goal.Size = UDim2.new(0.42, 0, 0, 40)
+	goal.Position = UDim2.new(0.29, 0, 0, 6)
+	goal.BackgroundColor3 = COLORS.Panel
+	goal.BackgroundTransparency = 0.25
+	goal.Parent = gui
+	corner(goal, 10)
+	local goalText = label(goal, "", UDim2.new(1, -12, 0.56, 0), UDim2.new(0, 6, 0.04, 0))
+	local goalReward = label(goal, "", UDim2.new(1, -12, 0.36, 0), UDim2.new(0, 6, 0.6, 0), COLORS.Gold)
+	table.insert(refreshers, function()
+		local quest = state.Quest
+		goal.Visible = quest ~= nil
+		if quest then
+			goalText.Text = "Goal: " .. quest.Text
+			local progress = if quest.Goal > 1 then `{quest.Progress}/{quest.Goal}   ` else ""
+			goalReward.Text = `{progress}Reward {Format.Cash(quest.Reward)}`
 		end
 	end)
 
@@ -259,6 +331,7 @@ local function buildHud()
 	side.Parent = gui
 	local layout = Instance.new("UIListLayout")
 	layout.Padding = UDim.new(0, 8)
+	layout.SortOrder = Enum.SortOrder.LayoutOrder
 	layout.Parent = side
 	button(side, "Shop", UDim2.new(1, 0, 0, 46), COLORS.Good, function()
 		openOnly(shopPanel)
@@ -275,6 +348,14 @@ local function buildHud()
 	local lockButton = button(side, "Lock Base", UDim2.new(1, 0, 0, 46), Color3.fromRGB(60, 150, 220), function()
 		request("LockBase")
 	end)
+	-- Keep the buttons in the order they were made.
+	local position = 0
+	for _, child in side:GetChildren() do
+		if child:IsA("TextButton") then
+			position += 1
+			child.LayoutOrder = position
+		end
+	end
 	table.insert(refreshers, function()
 		if state.ShieldLeft > 0 then
 			lockButton.Text = `Shield {math.ceil(state.ShieldLeft)}s`
@@ -301,8 +382,8 @@ local function buildHud()
 
 	toastHolder = Instance.new("Frame")
 	toastHolder.BackgroundTransparency = 1
-	toastHolder.Size = UDim2.new(0, 360, 0, 200)
-	toastHolder.Position = UDim2.new(1, -370, 0, 110)
+	toastHolder.Size = UDim2.new(0, 260, 0, 200)
+	toastHolder.Position = UDim2.new(1, -268, 0, 92)
 	toastHolder.Parent = gui
 	local toastLayout = Instance.new("UIListLayout")
 	toastLayout.Padding = UDim.new(0, 6)
@@ -316,6 +397,7 @@ local function buildHud()
 	local barLayout = Instance.new("UIListLayout")
 	barLayout.FillDirection = Enum.FillDirection.Horizontal
 	barLayout.Padding = UDim.new(0, 8)
+	barLayout.SortOrder = Enum.SortOrder.LayoutOrder
 	barLayout.Parent = baitBar
 
 	for _, bait in Baits.List do
@@ -324,6 +406,7 @@ local function buildHud()
 			UI.Update(state)
 		end)
 		b.Name = bait.Id
+		b.LayoutOrder = bait.Order
 		local stroke = Instance.new("UIStroke")
 		stroke.Thickness = 3
 		stroke.Color = bait.Color

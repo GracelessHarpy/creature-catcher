@@ -342,10 +342,11 @@ function CreatureModel.Build(key: string, showLabel: boolean?): Model
 	if showLabel ~= false then
 		local gui = Instance.new("BillboardGui")
 		gui.Name = "Label"
-		gui.Size = UDim2.fromOffset(160, 44)
-		gui.StudsOffset = Vector3.new(0, def.Size * 0.5 + 1.5, 0)
+		-- Sized in studs, so far-away labels shrink instead of piling up on screen.
+		gui.Size = UDim2.fromScale(8, 2.2)
+		gui.StudsOffset = Vector3.new(0, def.Size * 0.5 + 2, 0)
 		gui.AlwaysOnTop = false
-		gui.MaxDistance = 120
+		gui.MaxDistance = 70
 		gui.Parent = body
 
 		local nameLabel = Instance.new("TextLabel")

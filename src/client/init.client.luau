@@ -14,6 +14,8 @@ local Baits = require(Shared.Config.Baits)
 local GameConfig = require(Shared.Config.GameConfig)
 
 local UI = require(script:WaitForChild("UI"))
+local Minigame = require(script:WaitForChild("Minigame"))
+local Rarities = require(Shared.Config.Rarities)
 
 local player = Players.LocalPlayer
 local RequestFn = Remotes.Function("Request")
@@ -80,9 +82,36 @@ local function tryCatch(screenPos: Vector2, isViewport: boolean?)
 		return
 	end
 	local uid = model:GetAttribute("Uid")
-	if type(uid) == "string" then
-		request("Catch", uid, UI.SelectedBait())
+	local key = model:GetAttribute("CreatureId")
+	if type(uid) ~= "string" or type(key) ~= "string" or Minigame.IsActive() then
+		return
 	end
+	local def = Creatures.Get(key)
+	local state = UI.State()
+	local baitId = UI.SelectedBait()
+	local zone = model:GetAttribute("Zone")
+	-- If the throw can't happen anyway, skip the timing bar and let the server explain why.
+	local blocked = not def
+		or not state
+		or (state.Bait[baitId] or 0) <= 0
+		or (type(zone) == "string" and not state.Zones[zone])
+	if blocked or not def then
+		request("Catch", uid, baitId, 1)
+		return
+	end
+	Minigame.Play(Rarities[def.Rarity].Order, Creatures.DisplayName(key), function(quality)
+		if quality == 2 then
+			UI.Flash("PERFECT!", Color3.fromRGB(255, 200, 60))
+			UI.PlaySound("Perfect")
+		elseif quality == 1 then
+			UI.Flash("Good throw", Color3.fromRGB(70, 200, 110))
+			UI.PlaySound("Throw")
+		else
+			UI.Flash("Weak throw...", Color3.fromRGB(230, 80, 80))
+			UI.PlaySound("Throw")
+		end
+		request("Catch", uid, baitId, quality)
+	end)
 end
 
 UserInputService.InputBegan:Connect(function(input, processed)
@@ -147,7 +176,7 @@ local function chanceText(model: Model): string
 		return "Zone locked"
 	end
 	local chance = math.clamp(bait.Power / Creatures.Difficulty(key) * state.Luck, GameConfig.MinCatchChance, GameConfig.MaxCatchChance)
-	return `{math.floor(chance * 100)}% catch`
+	return `{math.floor(chance * 100)}% (x2 if Perfect)`
 end
 
 UserInputService.InputChanged:Connect(function(input)

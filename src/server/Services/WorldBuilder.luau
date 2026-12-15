@@ -26,12 +26,13 @@ local function part(props: { [string]: any }): Part
 	return p
 end
 
-local function sign(parent: BasePart, text: string, height: number, color: Color3?)
+-- width is in studs, so signs shrink with distance. maxDistance hides them when far away.
+local function sign(parent: BasePart, text: string, height: number, color: Color3?, width: number?, maxDistance: number?)
 	local gui = Instance.new("BillboardGui")
 	gui.Name = "Sign"
-	gui.Size = UDim2.fromOffset(300, 60)
+	gui.Size = UDim2.fromScale(width or 30, (width or 30) / 5)
 	gui.StudsOffset = Vector3.new(0, height, 0)
-	gui.MaxDistance = 400
+	gui.MaxDistance = maxDistance or 300
 	gui.Parent = parent
 	local label = Instance.new("TextLabel")
 	label.Name = "Text"
@@ -59,7 +60,25 @@ local function buildPlot(index: number, parent: Instance)
 	})
 	base.Parent = plot
 	plot.PrimaryPart = base
-	sign(base, "Empty Plot", 14)
+	sign(base, "Empty Plot", 12, nil, 26, 110)
+
+	-- Low fence on three sides. The front stays open so players can walk in.
+	for _, side in { -1, 1 } do
+		part({
+			Name = "Fence",
+			Size = Vector3.new(1, 3, base.Size.Z),
+			Position = base.Position + Vector3.new(side * (base.Size.X / 2 - 0.5), 2, 0),
+			Color = Color3.fromRGB(150, 105, 65),
+			Material = Enum.Material.Wood,
+		}).Parent = plot
+	end
+	part({
+		Name = "Fence",
+		Size = Vector3.new(base.Size.X, 3, 1),
+		Position = base.Position + Vector3.new(0, 2, -(base.Size.Z / 2 - 0.5)),
+		Color = Color3.fromRGB(150, 105, 65),
+		Material = Enum.Material.Wood,
+	}).Parent = plot
 
 	local pad = part({
 		Name = "CollectPad",
@@ -70,7 +89,7 @@ local function buildPlot(index: number, parent: Instance)
 		CanCollide = false,
 	})
 	pad.Parent = plot
-	sign(pad, "Collect $0", 5, Color3.fromRGB(150, 255, 150))
+	sign(pad, "Collect $0", 4, Color3.fromRGB(150, 255, 150), 12, 60)
 
 	plot.Parent = parent
 end
@@ -314,7 +333,7 @@ function WorldBuilder.Build(): Instance
 			CanCollide = false,
 		})
 		marker.Parent = map
-		sign(marker, label, 10)
+		sign(marker, label, 10, nil, 40, 260)
 		z += depth
 	end
 

@@ -21,6 +21,7 @@ local PlotService = require(script.Parent.PlotService)
 local WildService = require(script.Parent.WildService)
 local MonetizationService = require(script.Parent.MonetizationService)
 local RaidService = require(script.Parent.RaidService)
+local QuestService = require(script.Parent.QuestService)
 
 type Profile = DataService.Profile
 
@@ -164,6 +165,7 @@ function GameService.PushState(player: Player)
 	StateEvent:FireClient(player, {
 		WeeklyId = if weekly then weekly.Id else nil,
 		WeeklyLeft = weeklyLeft,
+		Quest = QuestService.StateFor(player, profile),
 		WeekNumber = Weekly.WeekNumber(os.time()),
 		Cash = profile.Cash,
 		Bait = profile.Bait,
@@ -231,7 +233,38 @@ local function throwVisual(from: Vector3, to: Vector3, color: Color3, duration: 
 	end)
 end
 
-local function catch(player: Player, profile: Profile, uid: any, baitId: any): (boolean, string?)
+-- A burst of sparkles where a creature was caught.
+local function catchBurst(position: Vector3, color: Color3)
+	local anchor = Instance.new("Part")
+	anchor.Name = "CatchBurst"
+	anchor.Anchored = true
+	anchor.CanCollide = false
+	anchor.CanQuery = false
+	anchor.CanTouch = false
+	anchor.Transparency = 1
+	anchor.Size = Vector3.one
+	anchor.Position = position
+	local emitter = Instance.new("ParticleEmitter")
+	emitter.Texture = "rbxasset://textures/particles/sparkles_main.dds"
+	emitter.Color = ColorSequence.new(color, Color3.new(1, 1, 1))
+	emitter.LightEmission = 0.9
+	emitter.Size = NumberSequence.new({ NumberSequenceKeypoint.new(0, 1.4), NumberSequenceKeypoint.new(1, 0) })
+	emitter.Lifetime = NumberRange.new(0.5, 1)
+	emitter.Speed = NumberRange.new(10, 18)
+	emitter.SpreadAngle = Vector2.new(180, 180)
+	emitter.Rate = 0
+	emitter.Parent = anchor
+	anchor.Parent = Workspace
+	emitter:Emit(40)
+	task.delay(1.5, function()
+		anchor:Destroy()
+	end)
+end
+
+-- quality comes from the throw timing bar: 2 = perfect, 1 = good, anything else = weak.
+local THROW_MULTIPLIER = { [0] = 0.6, [1] = 1.25, [2] = 2 }
+
+local function catch(player: Player, profile: Profile, uid: any, baitId: any, quality: any): (boolean, string?)
 	if type(uid) ~= "string" or type(baitId) ~= "string" then
 		return false, "Bad request"
 	end
@@ -269,7 +302,12 @@ local function catch(player: Player, profile: Profile, uid: any, baitId: any): (
 	wild.Busy = true
 	profile.Bait[baitId] -= 1
 
-	local chance = catchChance(player, profile, baitId, wild.CreatureId)
+	local throwQuality = if quality == 1 or quality == 2 then quality else 0
+	local chance = math.clamp(
+		catchChance(player, profile, baitId, wild.CreatureId) * THROW_MULTIPLIER[throwQuality],
+		GameConfig.MinCatchChance,
+		GameConfig.MaxCatchChance
+	)
 	local flight = 0.45
 	throwVisual(root.Position + Vector3.new(0, 1.5, 0), body.Position, bait.Color, flight)
 
@@ -285,8 +323,10 @@ local function catch(player: Player, profile: Profile, uid: any, baitId: any): (
 			profile.TotalCaught += 1
 			local isNew = not profile.Discovered[def.Id]
 			profile.Discovered[def.Id] = true
+			catchBurst(body.Position, Rarities[def.Rarity].Color)
 			WildService.Remove(uid)
 			CatchResultEvent:FireClient(player, true, wild.CreatureId, chance, isNew)
+			QuestService.Report(player, "Catch", { CreatureKey = wild.CreatureId, Quality = throwQuality })
 			local shownName = Creatures.DisplayName(wild.CreatureId)
 			if Rarities[def.Rarity].Order >= 5 then
 				NotifyEvent:FireAllClients(`{player.DisplayName} caught a {def.Rarity} {shownName}!`, "rare")
@@ -319,6 +359,7 @@ local function buyBait(player: Player, profile: Profile, baitId: any, amount: an
 	end
 	profile.Cash -= cost
 	profile.Bait[bait.Id] = (profile.Bait[bait.Id] or 0) + amount
+	QuestService.Report(player, "BuyBait", { BaitId = bait.Id })
 	return true, `Bought {amount} {bait.Name}`
 end
 
@@ -332,6 +373,7 @@ local function buySlot(player: Player, profile: Profile): (boolean, string?)
 	end
 	profile.Cash -= cost
 	profile.Slots += 1
+	QuestService.Report(player, "BuySlot")
 	refreshBase(player)
 	return true, "Base expanded!"
 end
@@ -355,6 +397,7 @@ local function unlockZone(player: Player, profile: Profile, zoneId: any): (boole
 	end
 	profile.Cash -= zone.UnlockCost
 	profile.Zones[zone.Id] = true
+	QuestService.Report(player, "UnlockZone", { ZoneId = zone.Id })
 	return true, `{zone.Name} unlocked!`
 end
 
@@ -391,6 +434,7 @@ local function rebirth(player: Player, profile: Profile): (boolean, string?)
 	profile.Zones = { Meadow = true }
 	profile.Bait = table.clone(GameConfig.StartingBait)
 	refreshBase(player)
+	QuestService.Report(player, "Rebirth")
 	local bonus = math.floor(profile.Rebirths * GameConfig.RebirthIncomeBonus * 100)
 	return true, `Rebirth {profile.Rebirths}! Income +{bonus}% forever.`
 end
@@ -597,9 +641,11 @@ function GameService.Start()
 	PlotService.Init(function(player, amount)
 		addCash(player, amount)
 		notify(player, `+{Format.Cash(amount)}`, "cash")
+		QuestService.Report(player, "Collect")
 		GameService.PushState(player)
 	end)
 
+	QuestService.Init(GameService.IncomePerSecond)
 	RaidService.Init({
 		Notify = notify,
 		NotifyAll = function(text, kind)

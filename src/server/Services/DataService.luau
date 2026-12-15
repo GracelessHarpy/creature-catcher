@@ -25,6 +25,8 @@ export type Profile = {
 	LastDaily: number, -- day number of the last daily reward
 	Streak: number,
 	Steals: number,
+	Quest: number, -- index of the current goal
+	QuestProgress: number,
 }
 
 local DataService = {}
@@ -55,6 +57,8 @@ local function newProfile(): Profile
 		LastDaily = 0,
 		Streak = 0,
 		Steals = 0,
+		Quest = 1,
+		QuestProgress = 0,
 	}
 end
 
